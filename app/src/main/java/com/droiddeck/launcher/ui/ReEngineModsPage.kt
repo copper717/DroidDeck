@@ -371,8 +371,8 @@ internal fun ReEngineModsPage(
                                 )
                                 Text(
                                     when {
-                                        mod.installedGameKey == selectedGame?.key -> "Files installed in this game • loading not verified"
-                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"}"
+                                        mod.installedGameKey == selectedGame?.key -> "Files copied to this game • loading not verified"
+                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"} • loading not verified"
                                         else -> "Not installed"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
