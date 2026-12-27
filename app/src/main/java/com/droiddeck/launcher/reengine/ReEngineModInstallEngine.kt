@@ -199,12 +199,18 @@ internal object ReEngineModInstallEngine {
 
     /** Removes one common archive wrapper folder while preserving the native root. */
     private fun normalizeModRoot(paths: List<String>): List<String> {
-        if (paths.any { it.startsWith("natives/", true) }) return paths
+        fun hasKnownLayout(items: List<String>): Boolean = items.any { path ->
+            path.startsWith("natives/", true) ||
+                path.startsWith("reframework/", true) ||
+                path.startsWith("firstnatives/", true) ||
+                path.startsWith("pak_mods/", true)
+        }
+        if (hasKnownLayout(paths)) return paths
         val roots = paths.map { it.substringBefore('/') }.distinct()
         if (roots.size == 1) {
             val prefix = roots.single() + "/"
             val stripped = paths.map { it.removePrefix(prefix) }
-            if (stripped.any { it.startsWith("natives/", true) }) return stripped
+            if (hasKnownLayout(stripped)) return stripped
         }
         return paths
     }
