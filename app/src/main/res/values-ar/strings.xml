@@ -2297,7 +2297,7 @@
     <string name="companions_browse">استعراض</string>
     <string name="companions_pick">اختر ملف .ddcompanion من أي مجلد</string>
     <string name="rail_nexus">Nexus Mods</string>
-    <string name="rail_re_engine_mods">مودات RE Engine</string>
+    <string name="rail_re_engine_mods">مدير المودات</string>
     <string name="nexus_search">ابحث عن تعديلات أو الصق رابط Nexus</string>
     <string name="nexus_finding_games">جارٍ البحث عن ألعابك في Nexus Mods…</string>
     <string name="nexus_no_games">لا توجد أي من ألعابك المثبتة في Nexus Mods.</string>
