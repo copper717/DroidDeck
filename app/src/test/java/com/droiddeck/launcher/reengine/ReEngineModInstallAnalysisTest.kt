@@ -3,6 +3,7 @@ package com.droiddeck.launcher.reengine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -60,6 +61,43 @@ class ReEngineModInstallAnalysisTest {
             assertEquals("Resident Evil 4 profile", result.gameProfile)
         } finally {
             archive.delete()
+        }
+    }
+
+    @Test
+    fun installAndUninstallRestoresOriginalFile() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "natives/x64/mod.bin")
+        target.parentFile?.mkdirs()
+        target.writeText("original")
+        try {
+            ReEngineModInstallEngine.install(archive, gameDir, "test-mod")
+            assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
+            ReEngineModInstallEngine.uninstall(gameDir, "test-mod")
+            assertEquals("original", target.readText())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "natives/x64/mod.bin")
+        try {
+            ReEngineModInstallEngine.install(archive, gameDir, "test-mod")
+            target.writeText("changed by another process")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.uninstall(gameDir, "test-mod")
+            }
+            assertTrue(error.message.orEmpty().contains("changed since this mod was enabled"))
+            assertEquals("changed by another process", target.readText())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
         }
     }
 
