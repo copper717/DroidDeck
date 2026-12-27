@@ -2790,6 +2790,7 @@
     <string name="companions_browse">Browse</string>
     <string name="companions_pick">Choose a .ddcompanion file from any folder</string>
     <string name="rail_nexus">Nexus Mods</string>
+    <string name="rail_re_engine_mods">RE Engine Mods</string>
     <string name="nexus_search">Search mods or paste a Nexus link</string>
     <string name="nexus_finding_games">Finding your games on Nexus Mods…</string>
     <string name="nexus_no_games">None of your installed games are on Nexus Mods.</string>
