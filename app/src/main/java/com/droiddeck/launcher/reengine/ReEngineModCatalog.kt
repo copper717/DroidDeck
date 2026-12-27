@@ -128,6 +128,24 @@ internal class ReEngineModCatalog(private val file: File) {
 
 /** Single source of truth for imported archive locations. */
 internal object ReEngineModStorage {
-    fun archiveFile(context: android.content.Context, modId: String): File =
+    /** A stable, filesystem-safe namespace for each installed game. */
+    private fun gameFolderName(gameKey: String): String {
+        require(gameKey.isNotBlank()) { "Select a game before opening its mod library" }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(gameKey.toByteArray(Charsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    fun gameLibraryDir(context: android.content.Context, gameKey: String): File =
+        File(context.filesDir, "re-engine-mods/games/${gameFolderName(gameKey)}")
+
+    fun catalogFile(context: android.content.Context, gameKey: String): File =
+        File(gameLibraryDir(context, gameKey), "catalog.json")
+
+    fun archiveFile(context: android.content.Context, gameKey: String, modId: String): File =
+        File(gameLibraryDir(context, gameKey), "archives/$modId.zip")
+
+    /** Kept only for compatibility with legacy catalog/archive data. */
+    fun legacyArchiveFile(context: android.content.Context, modId: String): File =
         File(context.filesDir, "re-engine-mods/$modId.zip")
 }
