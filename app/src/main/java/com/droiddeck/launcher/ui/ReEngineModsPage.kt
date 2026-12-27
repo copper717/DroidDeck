@@ -71,6 +71,17 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         scanningGames = false
     }
 
+    val activeGame = installedGames.firstOrNull { it.key == selectedGameKey }
+    val catalog = remember(context, activeGame?.key) {
+        activeGame?.let { game ->
+            ReEngineModCatalog(ReEngineModStorage.catalogFile(context, game.key)).apply { load() }
+        }
+    }
+    val importer = remember(context, activeGame?.key) {
+        activeGame?.let { ReEngineModImporter(context, it.key) }
+    }
+    LaunchedEffect(catalog) { mods = catalog?.all().orEmpty() }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
             busy = true
@@ -89,17 +100,6 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             }
         }
     }
-
-    val activeGame = installedGames.firstOrNull { it.key == selectedGameKey }
-    val catalog = remember(context, activeGame?.key) {
-        activeGame?.let { game ->
-            ReEngineModCatalog(ReEngineModStorage.catalogFile(context, game.key)).apply { load() }
-        }
-    }
-    val importer = remember(context, activeGame?.key) {
-        activeGame?.let { ReEngineModImporter(context, it.key) }
-    }
-    LaunchedEffect(catalog) { mods = catalog?.all().orEmpty() }
     ReEngineModsPage(
         installedGames = installedGames,
         selectedGame = activeGame,
@@ -172,7 +172,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                         }
                     }
                 }
-                result.onSuccess { mods = catalog.all() }
+                result.onSuccess { mods = catalog?.all().orEmpty() }
                     .onFailure { errorMessage = it.message ?: "Could not remove this mod." }
                 busy = false
             }
