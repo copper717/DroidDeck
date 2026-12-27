@@ -121,8 +121,8 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                     runCatching {
                         val game = activeGame ?: error("Select an installed game first.")
                         val archive = ReEngineModStorage.archiveFile(context, mod.id)
-                        require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
                         if (enabled) {
+                            require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
                             ReEngineModInstallEngine.install(archive, game.folder, mod.id)
                         } else {
                             ReEngineModInstallEngine.uninstall(game.folder, mod.id)
@@ -330,6 +330,20 @@ internal fun ReEngineModsPage(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Install method: ${mod.installationMethod.replace('_', ' ')}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = mod.installationExplanation ?: "The archive has not been analyzed yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
