@@ -60,6 +60,11 @@ internal object ReEngineModInstallEngine {
                 "Contains Windows loader/patcher files. Android cannot run these directly. Detected requirements: ${requirements.joinToString().ifBlank { "external loader" }}. No files were installed.",
                 false, requirements, profile
             )
+            hasReFrameworkLayout || hasFrameworkConfig -> Analysis(
+                Method.FRAMEWORK_OR_PATCHER, normalized,
+                "REFramework-style mod layout detected. This package requires a compatible REFramework/FirstNatives loader in the selected game; the loader is not assumed to exist, so automatic installation is disabled.",
+                false, requirements, profile
+            )
             hasPak && hasNative -> Analysis(
                 Method.MIXED_PAK_AND_LOOSE, normalized,
                 "Mixed package detected (${pakFiles.size} PAK file(s) plus loose files). PAK handling requires a verified game profile and loader; the engine will not partially install this archive.",
