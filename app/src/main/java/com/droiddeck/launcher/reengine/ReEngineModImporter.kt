@@ -12,7 +12,7 @@ import java.util.UUID
  * Imports a user-selected ZIP into DroidDeck's private RE Engine mod library.
  * The original game directory is never touched by this class.
  */
-internal class ReEngineModImporter(context: Context, gameKey: String) {
+internal class ReEngineModImporter(context: Context, gameKey: String, private val gameName: String) {
     private val resolver: ContentResolver = context.contentResolver
     private val libraryDir = ReEngineModStorage.gameLibraryDir(context, gameKey)
     private val archiveDirectory = File(libraryDir, "archives")
@@ -56,7 +56,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String) {
 
             val preview = ReEngineModArchive.inspect(archive)
             val compatibility = ReEngineModCompatibility.analyze(preview.files)
-            val installation = ReEngineModInstallEngine.analyze(archive)
+            val installation = ReEngineModInstallEngine.analyze(archive, gameName)
             val title = originalName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
