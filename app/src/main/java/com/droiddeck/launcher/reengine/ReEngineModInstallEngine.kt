@@ -33,7 +33,7 @@ internal object ReEngineModInstallEngine {
         val hasPak = pakFiles.isNotEmpty()
         val hasNative = normalized.any { it.startsWith("natives/", true) }
         val hasReFrameworkLayout = lowerPaths.any {
-            it.startsWith("reframework/") || it.startsWith("reframework\\\\") ||
+            it.startsWith("reframework/") ||
                 it.startsWith("firstnatives/") || it.startsWith("pak_mods/")
         }
         val hasFrameworkConfig = lowerPaths.any {
