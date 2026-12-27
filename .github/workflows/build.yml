@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on 
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/re-engine-mod-manager ]
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'
