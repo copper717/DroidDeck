@@ -119,7 +119,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val game = activeGame ?: error("Select an installed game first.")
-                        val archive = File(context.filesDir, "re-engine-mods/\${mod.id}.zip")
+                        val archive = File(context.filesDir, "re-engine-mods/${mod.id}.zip")
                         if (enabled) {
                             ReEngineModInstallEngine.install(archive, game.folder, mod.id)
                         } else {
