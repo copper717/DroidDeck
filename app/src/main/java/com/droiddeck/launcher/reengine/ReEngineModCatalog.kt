@@ -7,10 +7,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/**
- * Metadata for one imported mod archive. The archive is stored separately from
- * the game directory; enabling a mod only changes catalog state, not game files.
- */
+/** Metadata and per-game installation state for one imported mod archive. */
 internal data class ReEngineModEntry(
     val id: String,
     val title: String,
@@ -118,7 +115,7 @@ internal class ReEngineModCatalog(private val file: File) {
 
     fun save() {
         file.parentFile?.mkdirs()
-        val json = JSONObject().put("version", 1).put("mods", JSONArray(entries.values.map { it.toJson() }))
+        val json = JSONObject().put("version", 2).put("mods", JSONArray(entries.values.map { it.toJson() }))
         val partial = File(file.path + ".part")
         FileOutputStream(partial).use { stream ->
             stream.write(json.toString().toByteArray(Charsets.UTF_8))
