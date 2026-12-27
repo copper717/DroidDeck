@@ -54,7 +54,8 @@ class ReEngineModInstallAnalysisTest {
         val archive = zip("reframework/autorun/example.lua")
         try {
             val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 4")
-            assertEquals(ReEngineModInstallEngine.Method.NATIVE_LOOSE_FILES, result.method)
+            assertEquals(ReEngineModInstallEngine.Method.FRAMEWORK_OR_PATCHER, result.method)
+            assertFalse(result.installableNow)
             assertTrue(result.detectedRequirements.contains("REFramework / FirstNatives loader"))
             assertEquals("Resident Evil 4 profile", result.gameProfile)
         } finally {
