@@ -127,3 +127,10 @@ internal class ReEngineModCatalog(private val file: File) {
         Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 }
+
+
+/** Single source of truth for imported archive locations. */
+internal object ReEngineModStorage {
+    fun archiveFile(context: android.content.Context, modId: String): File =
+        File(context.filesDir, "re-engine-mods/$modId.zip")
+}
