@@ -42,7 +42,7 @@ internal class ReEngineGameFolderStore(context: Context) {
             "Android did not return a valid folder access URI."
         }
         val permission = resolver.persistedUriPermissions.firstOrNull { it.uri == uri }
-        require(permission?.isReadPermission == true && permission.isWritePermission) {
+        require(permission?.let { it.isReadPermission && it.isWritePermission } == true) {
             "Android did not grant persistent read and write access to this folder. Choose a folder again and allow access."
         }
         val safeName = displayName.trim().ifBlank { "Selected game folder" }
