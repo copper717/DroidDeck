@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +21,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.droiddeck.launcher.reengine.ReEngineGameFolder
+import com.droiddeck.launcher.reengine.ReEngineGameFolderStore
 import com.droiddeck.launcher.reengine.ReEngineModCatalog
 import com.droiddeck.launcher.reengine.ReEngineModEntry
 import com.droiddeck.launcher.reengine.ReEngineModImporter
@@ -38,9 +42,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * First usable stage of the RE Engine manager: imports ZIP archives into a
- * private library, records conservative compatibility hints and lets users
- * curate the catalog. It deliberately does not write to a game directory yet.
+ * Imports ZIP archives into a private library and stores a user-granted game
+ * folder URI. The selected game folder is not modified in this stage.
  */
 @Composable
 internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
@@ -50,8 +53,11 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         ReEngineModCatalog(File(context.filesDir, "re-engine-mods/catalog.json")).apply { load() }
     }
     val importer = remember(context) { ReEngineModImporter(context) }
+    val folderStore = remember(context) { ReEngineGameFolderStore(context) }
     var mods by remember(catalog) { mutableStateOf(catalog.all()) }
+    var gameFolder by remember(folderStore) { mutableStateOf(folderStore.load()) }
     var busy by remember { mutableStateOf(false) }
+    var folderBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -69,11 +75,41 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         }
     }
 
+    val gameFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null && !folderBusy) {
+            folderBusy = true
+            errorMessage = null
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val name = ReEngineGameFolderStore.queryDisplayName(context, uri)
+                            folderStore.save(uri, name)
+                        }
+                    }
+                    result.onSuccess { gameFolder = it }
+                        .onFailure { errorMessage = it.message ?: "Could not save access to this folder." }
+                    folderBusy = false
+                }
+            } catch (error: Exception) {
+                errorMessage = error.message ?: "Android did not grant access to this folder."
+                folderBusy = false
+            }
+        }
+    }
+
     ReEngineModsPage(
-        gameName = "RE Engine game profile",
+        gameName = gameFolder?.displayName ?: "No game folder selected",
+        gameFolder = gameFolder,
         mods = mods,
         busy = busy,
+        folderBusy = folderBusy,
         errorMessage = errorMessage,
+        onChooseGameFolder = { gameFolderPicker.launch(gameFolder?.uri) },
         onImportZip = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")) },
         onToggle = { mod, enabled ->
             catalog.setEnabled(mod.id, enabled)
@@ -116,9 +152,12 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
 @Composable
 internal fun ReEngineModsPage(
     gameName: String,
+    gameFolder: ReEngineGameFolder?,
     mods: List<ReEngineModEntry>,
     busy: Boolean,
+    folderBusy: Boolean,
     errorMessage: String?,
+    onChooseGameFolder: () -> Unit,
     onImportZip: () -> Unit,
     onToggle: (ReEngineModEntry, Boolean) -> Unit,
     onRemove: (ReEngineModEntry) -> Unit,
@@ -144,11 +183,35 @@ internal fun ReEngineModsPage(
             )
         }
 
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Game folder access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        gameFolder == null -> "Choose the folder containing the game's main executable. DroidDeck will only save access in this step."
+                        !gameFolder.canRead || !gameFolder.canWrite -> "Folder selected, but Android no longer reports persistent read and write access. Select it again."
+                        else -> "Persistent read and write access is saved. No game files have been changed."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(onClick = onChooseGameFolder, enabled = !folderBusy && !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (folderBusy) "Checking folder access…" else if (gameFolder == null) "Choose game folder" else "Change game folder")
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = onImportZip, enabled = !busy, modifier = Modifier.weight(1f)) {
+            Button(onClick = onImportZip, enabled = !busy && !folderBusy, modifier = Modifier.weight(1f)) {
                 Text(if (busy) "Importing…" else "Import ZIP")
             }
         }
