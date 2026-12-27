@@ -37,6 +37,7 @@ import com.droiddeck.launcher.reengine.ReEngineInstalledGames
 import com.droiddeck.launcher.reengine.ReEngineModCatalog
 import com.droiddeck.launcher.reengine.ReEngineModEntry
 import com.droiddeck.launcher.reengine.ReEngineModImporter
+import com.droiddeck.launcher.reengine.ReEngineModInstallEngine
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,9 +89,10 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         }
     }
 
+    val activeGame = installedGames.firstOrNull { it.key == selectedGameKey }
     ReEngineModsPage(
         installedGames = installedGames,
-        selectedGame = installedGames.firstOrNull { it.key == selectedGameKey },
+        selectedGame = activeGame,
         scanningGames = scanningGames,
         mods = mods,
         busy = busy,
@@ -111,16 +113,28 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         },
         onImportZip = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")) },
         onToggle = { mod, enabled ->
-            catalog.setEnabled(mod.id, enabled)
-            mods = catalog.all()
             busy = true
+            errorMessage = null
             scope.launch {
-                val result = withContext(Dispatchers.IO) { runCatching { catalog.save() } }
-                result.onFailure {
-                    catalog.setEnabled(mod.id, mod.enabled)
-                    mods = catalog.all()
-                    errorMessage = it.message ?: "Could not save the mod list."
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val game = activeGame ?: error("Select an installed game first.")
+                        val archive = File(context.filesDir, "re-engine-mods/\${mod.id}.zip")
+                        if (enabled) {
+                            ReEngineModInstallEngine.install(archive, game.folder, mod.id)
+                        } else {
+                            ReEngineModInstallEngine.uninstall(game.folder, mod.id)
+                        }
+                        catalog.setEnabled(mod.id, enabled)
+                        catalog.save()
+                    }
                 }
+                result.onSuccess { mods = catalog.all() }
+                    .onFailure {
+                        catalog.setEnabled(mod.id, mod.enabled)
+                        mods = catalog.all()
+                        errorMessage = it.message ?: "Mod installation or restore failed."
+                    }
                 busy = false
             }
         },
@@ -247,7 +261,7 @@ internal fun ReEngineModsPage(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Text(
-                "Imported ZIPs stay in DroidDeck's private mod library. Compatibility is only a preliminary check; installing mods into the game and restoring original files are not available in this build yet.",
+                "The switch installs or restores a supported mod in the selected game. Native loose files use backups. PAK and mixed mods are detected but blocked until safe RE2 archive invalidation is implemented.",
                 modifier = Modifier.padding(14.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -323,7 +337,7 @@ internal fun ReEngineModsPage(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    if (mod.enabled) "Selected in catalog" else "Not selected",
+                                    if (mod.enabled) "Installed in selected game" else "Not installed",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -333,7 +347,7 @@ internal fun ReEngineModsPage(
                                 enabled = !busy && !mod.compatibilityBlocked,
                                 onCheckedChange = { onToggle(mod, it) },
                             )
-                            OutlinedButton(onClick = { onRemove(mod) }, enabled = !busy) {
+                            OutlinedButton(onClick = { onRemove(mod) }, enabled = !busy && !mod.enabled) {
                                 Text("Remove")
                             }
                         }
