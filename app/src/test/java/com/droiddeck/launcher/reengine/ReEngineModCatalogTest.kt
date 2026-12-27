@@ -25,14 +25,17 @@ class ReEngineModCatalogTest {
                 fileCount = 1,
             )
             catalog.put(mod)
-            assertTrue(catalog.setEnabled(mod.id, false))
+            assertTrue(catalog.setInstalledGame(mod.id, "re2-steam", "Resident Evil 2"))
             catalog.save()
 
             val loaded = ReEngineModCatalog(file)
             loaded.load()
             assertEquals(1, loaded.all().size)
             assertEquals("Infinite Ammo", loaded.get(mod.id)?.title)
-            assertFalse(loaded.get(mod.id)!!.enabled)
+            assertTrue(loaded.get(mod.id)!!.enabled)
+            assertEquals("re2-steam", loaded.get(mod.id)?.installedGameKey)
+            assertEquals("Resident Evil 2", loaded.get(mod.id)?.installedGameName)
+            assertFalse(loaded.get(mod.id)!!.installationVerified)
             assertEquals(1234L, loaded.get(mod.id)?.importedAt)
             assertEquals(1, loaded.get(mod.id)?.fileCount)
         } finally {
@@ -46,6 +49,7 @@ class ReEngineModCatalogTest {
         try {
             val catalog = ReEngineModCatalog(File(dir, "mods.json"))
             assertFalse(catalog.setEnabled("missing", false))
+            assertFalse(catalog.setInstalledGame("missing", "re2", "Resident Evil 2"))
             assertNull(catalog.remove("missing"))
             assertTrue(catalog.all().isEmpty())
         } finally {
