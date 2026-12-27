@@ -15,6 +15,7 @@ import java.util.UUID
 internal class ReEngineModImporter(context: Context) {
     private val resolver: ContentResolver = context.contentResolver
     private val libraryDir = File(context.filesDir, "re-engine-mods")
+    private val appContext = context
 
     data class ImportResult(
         val entry: ReEngineModEntry,
@@ -30,7 +31,7 @@ internal class ReEngineModImporter(context: Context) {
 
         libraryDir.mkdirs()
         val id = UUID.randomUUID().toString()
-        val archive = File(libraryDir, "$id.zip")
+        val archive = ReEngineModStorage.archiveFile(appContext, id)
         try {
             val input = resolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("Android could not open the selected file")
@@ -53,6 +54,7 @@ internal class ReEngineModImporter(context: Context) {
 
             val preview = ReEngineModArchive.inspect(archive)
             val compatibility = ReEngineModCompatibility.analyze(preview.files)
+            val installation = ReEngineModInstallEngine.analyze(archive)
             val title = originalName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
@@ -63,6 +65,9 @@ internal class ReEngineModImporter(context: Context) {
                 compatibilityBlocked = compatibility.status == ReEngineModCompatibility.Status.BLOCKED,
                 compatibilityReason = compatibility.reason,
                 compatibilityFiles = compatibility.flaggedFiles,
+                installationMethod = installation.method.name,
+                installationExplanation = installation.explanation,
+                installableNow = installation.installableNow && compatibility.status != ReEngineModCompatibility.Status.BLOCKED,
             )
             catalog.put(entry)
             try {
