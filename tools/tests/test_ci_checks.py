@@ -167,7 +167,13 @@ class CiChecksTest(unittest.TestCase):
             self.assertNotIn('UnitTest', step.get('run', ''))
         tests = yaml.safe_load((ROOT / '.github/workflows/unit-tests.yml').read_text())
         for event in ('push', 'pull_request'):
-            self.assertEqual(tests[True][event], build[True][event])
+            with self.subTest(event=event):
+                test_trigger = dict(tests[True][event])
+                build_trigger = dict(build[True][event])
+                if event == 'push':
+                    self.assertEqual(test_trigger.pop('branches'), ['main'])
+                    self.assertEqual(build_trigger.pop('branches'), ['main', 'feature/re-engine-mod-manager'])
+                self.assertEqual(test_trigger, build_trigger)
         authorship = yaml.safe_load((ROOT / '.github/workflows/authorship.yml').read_text())
         self.assertEqual(set(authorship[True]['workflow_run']['workflows']), {build['name'], tests['name']})
         self.assertIn('workflow_run.head_sha', authorship['concurrency']['group'])
