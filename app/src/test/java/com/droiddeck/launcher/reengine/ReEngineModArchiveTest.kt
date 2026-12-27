@@ -3,6 +3,10 @@ package com.droiddeck.launcher.reengine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ReEngineModArchiveTest {
     @Test
@@ -45,5 +49,38 @@ class ReEngineModArchiveTest {
     fun rejectsBlankAndNullBytePaths() {
         assertNull(ReEngineModArchive.normalizeEntryPath(""))
         assertNull(ReEngineModArchive.normalizeEntryPath("mods/\u0000file.bin"))
+    }
+
+    @Test
+    fun inspectsNormalZipAndReturnsRelativeFilePaths() {
+        val zip = createZip("natives/", "natives/x64/mod.bin")
+        try {
+            val inspection = ReEngineModArchive.inspect(zip)
+            assertEquals(listOf("natives/x64/mod.bin"), inspection.files)
+        } finally {
+            zip.delete()
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsZipTraversalDuringInspection() {
+        val zip = createZip("../escape.bin")
+        try {
+            ReEngineModArchive.inspect(zip)
+        } finally {
+            zip.delete()
+        }
+    }
+
+    private fun createZip(vararg names: String): File {
+        val file = Files.createTempFile("reengine-mod", ".zip").toFile()
+        ZipOutputStream(file.outputStream()).use { out ->
+            names.forEach { name ->
+                out.putNextEntry(ZipEntry(name))
+                if (!name.endsWith("/")) out.write(byteArrayOf(1, 2, 3))
+                out.closeEntry()
+            }
+        }
+        return file
     }
 }
