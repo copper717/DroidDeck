@@ -78,9 +78,15 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         onToggle = { mod, enabled ->
             catalog.setEnabled(mod.id, enabled)
             mods = catalog.all()
+            busy = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) { runCatching { catalog.save() } }
-                result.onFailure { errorMessage = it.message ?: "Could not save the mod list." }
+                result.onFailure {
+                    catalog.setEnabled(mod.id, mod.enabled)
+                    mods = catalog.all()
+                    errorMessage = it.message ?: "Could not save the mod list."
+                }
+                busy = false
             }
         },
         onRemove = { mod ->
@@ -88,9 +94,14 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        catalog.remove(mod.id)
-                        catalog.save()
-                        File(context.filesDir, "re-engine-mods/${mod.id}.zip").delete()
+                        val removed = catalog.remove(mod.id)
+                        try {
+                            catalog.save()
+                            File(context.filesDir, "re-engine-mods/${mod.id}.zip").delete()
+                        } catch (error: Exception) {
+                            removed?.let(catalog::put)
+                            throw error
+                        }
                     }
                 }
                 result.onSuccess { mods = catalog.all() }
