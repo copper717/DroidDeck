@@ -78,7 +78,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         }
     }
     val importer = remember(context, activeGame?.key) {
-        activeGame?.let { ReEngineModImporter(context, it.key) }
+        activeGame?.let { ReEngineModImporter(context, it.key, it.name) }
     }
     LaunchedEffect(catalog) { mods = catalog?.all().orEmpty() }
 
