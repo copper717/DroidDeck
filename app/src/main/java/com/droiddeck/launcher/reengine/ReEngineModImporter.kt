@@ -52,6 +52,7 @@ internal class ReEngineModImporter(context: Context) {
             }
 
             val preview = ReEngineModArchive.inspect(archive)
+            val compatibility = ReEngineModCompatibility.analyze(preview.files)
             val title = originalName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
@@ -59,6 +60,9 @@ internal class ReEngineModImporter(context: Context) {
                 archiveName = originalName,
                 enabled = false,
                 fileCount = preview.files.size,
+                compatibilityBlocked = compatibility.status == ReEngineModCompatibility.Status.BLOCKED,
+                compatibilityReason = compatibility.reason,
+                compatibilityFiles = compatibility.flaggedFiles,
             )
             catalog.put(entry)
             try {
