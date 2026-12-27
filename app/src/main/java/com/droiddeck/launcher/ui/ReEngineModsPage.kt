@@ -1,7 +1,5 @@
 package com.droiddeck.launcher.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +13,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,8 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.droiddeck.launcher.reengine.ReEngineGameFolder
-import com.droiddeck.launcher.reengine.ReEngineGameFolderStore
+import com.droiddeck.launcher.reengine.ReEngineInstalledGame
+import com.droiddeck.launcher.reengine.ReEngineInstalledGames
 import com.droiddeck.launcher.reengine.ReEngineModCatalog
 import com.droiddeck.launcher.reengine.ReEngineModEntry
 import com.droiddeck.launcher.reengine.ReEngineModImporter
@@ -53,12 +54,24 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         ReEngineModCatalog(File(context.filesDir, "re-engine-mods/catalog.json")).apply { load() }
     }
     val importer = remember(context) { ReEngineModImporter(context) }
-    val folderStore = remember(context) { ReEngineGameFolderStore(context) }
     var mods by remember(catalog) { mutableStateOf(catalog.all()) }
-    var gameFolder by remember(folderStore) { mutableStateOf(folderStore.load()) }
+    var installedGames by remember { mutableStateOf(emptyList<ReEngineInstalledGame>()) }
+    var selectedGameKey by remember { mutableStateOf("") }
+    var scanningGames by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
-    var folderBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(context) {
+        scanningGames = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { ReEngineInstalledGames.scan(context) }
+        }
+        result.onSuccess { games ->
+            installedGames = games
+            if (games.none { it.key == selectedGameKey }) selectedGameKey = games.firstOrNull()?.key.orEmpty()
+        }.onFailure { errorMessage = it.message ?: "Could not read DroidDeck's installed game list." }
+        scanningGames = false
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
@@ -75,41 +88,27 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         }
     }
 
-    val gameFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-        if (uri != null && !folderBusy) {
-            folderBusy = true
-            errorMessage = null
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val name = ReEngineGameFolderStore.queryDisplayName(context, uri)
-                            folderStore.save(uri, name)
-                        }
-                    }
-                    result.onSuccess { gameFolder = it }
-                        .onFailure { errorMessage = it.message ?: "Could not save access to this folder." }
-                    folderBusy = false
-                }
-            } catch (error: Exception) {
-                errorMessage = error.message ?: "Android did not grant access to this folder."
-                folderBusy = false
-            }
-        }
-    }
-
     ReEngineModsPage(
-        gameName = gameFolder?.displayName ?: "No game folder selected",
-        gameFolder = gameFolder,
+        installedGames = installedGames,
+        selectedGame = installedGames.firstOrNull { it.key == selectedGameKey },
+        scanningGames = scanningGames,
         mods = mods,
         busy = busy,
-        folderBusy = folderBusy,
         errorMessage = errorMessage,
-        onChooseGameFolder = { gameFolderPicker.launch(gameFolder?.uri) },
+        onSelectGame = { selectedGameKey = it.key },
+        onRefreshGames = {
+            if (!scanningGames) {
+                scanningGames = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) { runCatching { ReEngineInstalledGames.scan(context) } }
+                    result.onSuccess { games ->
+                        installedGames = games
+                        if (games.none { it.key == selectedGameKey }) selectedGameKey = games.firstOrNull()?.key.orEmpty()
+                    }.onFailure { errorMessage = it.message ?: "Could not refresh installed games." }
+                    scanningGames = false
+                }
+            }
+        },
         onImportZip = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")) },
         onToggle = { mod, enabled ->
             catalog.setEnabled(mod.id, enabled)
@@ -151,31 +150,33 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun ReEngineModsPage(
-    gameName: String,
-    gameFolder: ReEngineGameFolder?,
+    installedGames: List<ReEngineInstalledGame>,
+    selectedGame: ReEngineInstalledGame?,
+    scanningGames: Boolean,
     mods: List<ReEngineModEntry>,
     busy: Boolean,
-    folderBusy: Boolean,
     errorMessage: String?,
-    onChooseGameFolder: () -> Unit,
+    onSelectGame: (ReEngineInstalledGame) -> Unit,
+    onRefreshGames: () -> Unit,
     onImportZip: () -> Unit,
     onToggle: (ReEngineModEntry, Boolean) -> Unit,
     onRemove: (ReEngineModEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var gameMenuExpanded by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "RE Engine Mods",
+                text = "Mod Manager",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = gameName,
+                text = selectedGame?.name ?: if (scanningGames) "Finding installed games…" else "No installed game folder found",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -191,18 +192,43 @@ internal fun ReEngineModsPage(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Game folder access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Installed games", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    when {
-                        gameFolder == null -> "Choose the folder containing the game's main executable. DroidDeck will only save access in this step."
-                        !gameFolder.canRead || !gameFolder.canWrite -> "Folder selected, but Android no longer reports persistent read and write access. Select it again."
-                        else -> "Persistent read and write access is saved. No game files have been changed."
-                    },
+                    "Games are discovered from DroidDeck's own library records. No manual Android folder browsing is needed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onChooseGameFolder, enabled = !folderBusy && !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (folderBusy) "Checking folder access…" else if (gameFolder == null) "Choose game folder" else "Change game folder")
+                androidx.compose.foundation.layout.Box {
+                    Button(
+                        onClick = { gameMenuExpanded = true },
+                        enabled = installedGames.isNotEmpty() && !scanningGames,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(selectedGame?.name ?: if (scanningGames) "Scanning…" else "No installed games detected")
+                    }
+                    DropdownMenu(expanded = gameMenuExpanded, onDismissRequest = { gameMenuExpanded = false }) {
+                        installedGames.forEach { game ->
+                            DropdownMenuItem(
+                                text = { Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                onClick = {
+                                    onSelectGame(game)
+                                    gameMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+                selectedGame?.let { game ->
+                    Text(
+                        game.folder.absolutePath,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(onClick = onRefreshGames, enabled = !scanningGames, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (scanningGames) "Refreshing game list…" else "Refresh installed games")
                 }
             }
         }
@@ -211,7 +237,7 @@ internal fun ReEngineModsPage(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = onImportZip, enabled = !busy && !folderBusy, modifier = Modifier.weight(1f)) {
+            Button(onClick = onImportZip, enabled = !busy, modifier = Modifier.weight(1f)) {
                 Text(if (busy) "Importing…" else "Import ZIP")
             }
         }
