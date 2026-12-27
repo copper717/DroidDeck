@@ -21,42 +21,64 @@ internal object ReEngineModInstallEngine {
         val files: List<String>,
         val explanation: String,
         val installableNow: Boolean,
+        val detectedRequirements: List<String> = emptyList(),
+        val gameProfile: String = "Generic RE Engine",
     )
 
-    fun analyze(archive: File): Analysis {
+    fun analyze(archive: File, gameName: String? = null): Analysis {
         val paths = ReEngineModArchive.inspect(archive).files
         val normalized = normalizeModRoot(paths)
-        val hasPak = normalized.any { it.substringAfterLast('/').endsWith(".pak", true) }
+        val lowerPaths = normalized.map { it.lowercase() }
+        val pakFiles = normalized.filter { it.substringAfterLast('/').endsWith(".pak", true) }
+        val hasPak = pakFiles.isNotEmpty()
         val hasNative = normalized.any { it.startsWith("natives/", true) }
+        val hasReFrameworkLayout = lowerPaths.any {
+            it.startsWith("reframework/") || it.startsWith("reframework\\\\") ||
+                it.startsWith("firstnatives/") || it.startsWith("pak_mods/")
+        }
+        val hasFrameworkConfig = lowerPaths.any {
+            it.substringAfterLast('/') in setOf("reframework.ini", "dinput8.ini")
+        }
         val hasWindowsLoader = normalized.any {
             val ext = it.substringAfterLast('.', "").lowercase()
             ext in setOf("dll", "exe", "asi", "bat", "cmd", "ps1")
         }
+        val requirements = buildList {
+            if (hasReFrameworkLayout || hasFrameworkConfig) add("REFramework / FirstNatives loader")
+            if (hasPak) add("PAK loading or archive invalidation")
+            if (hasWindowsLoader) add("Windows executable or native loader")
+        }.distinct()
+        val profile = when {
+            gameName.orEmpty().contains("resident evil 2", true) -> "Resident Evil 2 profile"
+            gameName.orEmpty().contains("resident evil 3", true) -> "Resident Evil 3 profile"
+            gameName.orEmpty().contains("resident evil 4", true) -> "Resident Evil 4 profile"
+            else -> "Generic RE Engine"
+        }
         return when {
             hasWindowsLoader -> Analysis(
                 Method.FRAMEWORK_OR_PATCHER, normalized,
-                "Contains Windows loader/patcher files. Android cannot run these directly; a compatible game-side loader is required.",
-                false
+                "Contains Windows loader/patcher files. Android cannot run these directly. Detected requirements: ${requirements.joinToString().ifBlank { "external loader" }}. No files were installed.",
+                false, requirements, profile
             )
             hasPak && hasNative -> Analysis(
                 Method.MIXED_PAK_AND_LOOSE, normalized,
-                "This mod mixes PAK archives and loose files. PAK loading/invalidation must be handled as a separate verified install step; no partial install is allowed.",
-                false
+                "Mixed package detected (${pakFiles.size} PAK file(s) plus loose files). PAK handling requires a verified game profile and loader; the engine will not partially install this archive.",
+                false, requirements, profile
             )
             hasPak -> Analysis(
                 Method.PAK_ARCHIVE, normalized,
-                "PAK mod detected. RE2R Fluffy-style installation requires matching game archive entries to be invalidated. This engine will not rename or edit PAKs blindly.",
-                false
+                "Detected ${pakFiles.size} PAK archive(s)${if (lowerPaths.any { it.startsWith("pak_mods/") }) " under pak_mods/" else ""}. PAK installation requires the correct game-version archive profile or a compatible loose-file loader. No PAK files are modified automatically.",
+                false, requirements, profile
             )
             hasNative -> Analysis(
                 Method.NATIVE_LOOSE_FILES, normalized,
-                "Native loose-file mod detected. The engine can install these files with conflict checks and backups; game version compatibility still needs testing.",
-                true
+                "Native loose-file layout detected. Files can be copied with conflict checks and backups, but successful copying does not prove the game loads them.",
+                true, requirements, profile
             )
             else -> Analysis(
                 Method.UNKNOWN, normalized,
-                "No known RE Engine install layout was found. The archive is kept untouched and will not be installed automatically.",
-                false
+                "No supported RE Engine layout was found. The original archive is preserved and no files will be installed automatically.",
+                false, requirements, profile
             )
         }
     }
