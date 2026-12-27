@@ -99,7 +99,7 @@ internal object ReEngineModInstallEngine {
                 val backup = safeChild(backupDir, relative)
                 if (target.exists()) {
                     // Don't overwrite files managed by another mod or pre-existing mod-manager backup.
-                    require(!File(stateDir, "backups").walkTopDown().any { it.isFile && it.name == relative.substringAfterLast('/') }) {
+                    require(!isManagedByAnotherMod(stateDir, modId, relative)) {
                         "File conflict with another installed mod: $relative"
                     }
                     backup.parentFile?.mkdirs()
@@ -145,6 +145,17 @@ internal object ReEngineModInstallEngine {
         }
         manifest.delete()
         deleteTree(backupDir)
+    }
+
+    private fun isManagedByAnotherMod(stateDir: File, modId: String, relative: String): Boolean {
+        return stateDir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("json", ignoreCase = true) && it.nameWithoutExtension != modId }
+            .any { manifest ->
+                runCatching {
+                    val files = JSONObject(manifest.readText()).optJSONArray("files") ?: JSONArray()
+                    (0 until files.length()).any { index -> files.getJSONObject(index).optString("path") == relative }
+                }.getOrDefault(false)
+            }
     }
 
     private fun restoreFromRecords(gameDir: File, backupDir: File, records: JSONArray) {
