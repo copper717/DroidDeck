@@ -51,7 +51,7 @@ class ReEngineModInstallAnalysisTest {
 
     @Test
     fun detectsFrameworkLoaderRequirements() {
-        val archive = zip("reframework/autorun/example.lua")
+        val archive = zip("My Mod/reframework/autorun/example.lua")
         try {
             val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 4")
             assertEquals(ReEngineModInstallEngine.Method.FRAMEWORK_OR_PATCHER, result.method)
