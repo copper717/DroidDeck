@@ -38,6 +38,7 @@ import com.droiddeck.launcher.reengine.ReEngineModCatalog
 import com.droiddeck.launcher.reengine.ReEngineModEntry
 import com.droiddeck.launcher.reengine.ReEngineModImporter
 import com.droiddeck.launcher.reengine.ReEngineModInstallEngine
+import com.droiddeck.launcher.reengine.ReEngineModStorage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,19 +120,23 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val game = activeGame ?: error("Select an installed game first.")
-                        val archive = File(context.filesDir, "re-engine-mods/${mod.id}.zip")
+                        val archive = ReEngineModStorage.archiveFile(context, mod.id)
+                        require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
                         if (enabled) {
                             ReEngineModInstallEngine.install(archive, game.folder, mod.id)
                         } else {
                             ReEngineModInstallEngine.uninstall(game.folder, mod.id)
                         }
-                        catalog.setEnabled(mod.id, enabled)
+                        catalog.setInstalledGame(
+                            mod.id,
+                            if (enabled) game.key else null,
+                            if (enabled) game.name else null,
+                        )
                         catalog.save()
                     }
                 }
                 result.onSuccess { mods = catalog.all() }
                     .onFailure {
-                        catalog.setEnabled(mod.id, mod.enabled)
                         mods = catalog.all()
                         errorMessage = it.message ?: "Mod installation or restore failed."
                     }
@@ -146,7 +151,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                         val removed = catalog.remove(mod.id)
                         try {
                             catalog.save()
-                            File(context.filesDir, "re-engine-mods/${mod.id}.zip").delete()
+                            ReEngineModStorage.archiveFile(context, mod.id).delete()
                         } catch (error: Exception) {
                             removed?.let(catalog::put)
                             throw error
@@ -261,7 +266,7 @@ internal fun ReEngineModsPage(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Text(
-                "The switch installs or restores a supported mod in the selected game. Native loose files use backups. PAK and mixed mods are detected but blocked until safe RE2 archive invalidation is implemented.",
+                "Mods are analyzed on import. Only installation methods verified by this build can be enabled. PAK and mixed mods remain blocked until a matching RE2 archive profile is available. A successful file install is not proof that the mod loads in-game.",
                 modifier = Modifier.padding(14.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -337,17 +342,22 @@ internal fun ReEngineModsPage(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    if (mod.enabled) "Installed in selected game" else "Not installed",
+                                    when {
+                                        mod.installedGameKey == selectedGame?.key -> "Files installed in this game • loading not verified"
+                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"}"
+                                        else -> "Not installed"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Switch(
-                                checked = mod.enabled,
-                                enabled = !busy && !mod.compatibilityBlocked,
+                                checked = mod.installedGameKey != null && mod.installedGameKey == selectedGame?.key,
+                                enabled = !busy && selectedGame != null && mod.installableNow && !mod.compatibilityBlocked &&
+                                    (mod.installedGameKey == null || mod.installedGameKey == selectedGame.key),
                                 onCheckedChange = { onToggle(mod, it) },
                             )
-                            OutlinedButton(onClick = { onRemove(mod) }, enabled = !busy && !mod.enabled) {
+                            OutlinedButton(onClick = { onRemove(mod) }, enabled = !busy && mod.installedGameKey == null) {
                                 Text("Remove")
                             }
                         }
