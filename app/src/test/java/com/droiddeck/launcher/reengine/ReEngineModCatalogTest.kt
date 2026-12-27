@@ -1,0 +1,55 @@
+package com.droiddeck.launcher.reengine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class ReEngineModCatalogTest {
+    @Test
+    fun savesLoadsAndTogglesMods() {
+        val dir = Files.createTempDirectory("reengine-catalog-test").toFile()
+        try {
+            val file = File(dir, "mods.json")
+            val catalog = ReEngineModCatalog(file)
+            val mod = ReEngineModEntry(
+                id = "infinite-ammo",
+                title = "Infinite Ammo",
+                archiveName = "infinite-ammo.zip",
+                sourceUrl = "https://www.nexusmods.com/",
+                enabled = true,
+                importedAt = 1234L,
+                fileCount = 1,
+            )
+            catalog.put(mod)
+            assertTrue(catalog.setEnabled(mod.id, false))
+            catalog.save()
+
+            val loaded = ReEngineModCatalog(file)
+            loaded.load()
+            assertEquals(1, loaded.all().size)
+            assertEquals("Infinite Ammo", loaded.get(mod.id)?.title)
+            assertFalse(loaded.get(mod.id)!!.enabled)
+            assertEquals(1234L, loaded.get(mod.id)?.importedAt)
+            assertEquals(1, loaded.get(mod.id)?.fileCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun missingIdDoesNotChangeCatalog() {
+        val dir = Files.createTempDirectory("reengine-catalog-test").toFile()
+        try {
+            val catalog = ReEngineModCatalog(File(dir, "mods.json"))
+            assertFalse(catalog.setEnabled("missing", false))
+            assertNull(catalog.remove("missing"))
+            assertTrue(catalog.all().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}
