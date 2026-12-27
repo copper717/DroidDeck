@@ -70,7 +70,6 @@ internal class ReEngineModImporter(context: Context, gameKey: String) {
                 installationMethod = installation.method.name,
                 installationExplanation = installation.explanation,
                 installableNow = installation.installableNow && compatibility.status != ReEngineModCompatibility.Status.BLOCKED,
-                installedGameKey = catalogGameKey,
             )
             catalog.put(entry)
             try {
