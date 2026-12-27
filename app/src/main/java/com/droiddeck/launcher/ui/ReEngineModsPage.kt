@@ -52,11 +52,7 @@ import kotlinx.coroutines.withContext
 internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val catalog = remember(context) {
-        ReEngineModCatalog(File(context.filesDir, "re-engine-mods/catalog.json")).apply { load() }
-    }
-    val importer = remember(context) { ReEngineModImporter(context) }
-    var mods by remember(catalog) { mutableStateOf(catalog.all()) }
+    var mods by remember { mutableStateOf(emptyList<ReEngineModEntry>()) }
     var installedGames by remember { mutableStateOf(emptyList<ReEngineInstalledGame>()) }
     var selectedGameKey by remember { mutableStateOf("") }
     var scanningGames by remember { mutableStateOf(true) }
@@ -81,9 +77,13 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             errorMessage = null
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { importer.import(uri, catalog) }
+                    runCatching {
+                        val gameImporter = importer ?: error("Select an installed game before importing a mod.")
+                        val gameCatalog = catalog ?: error("The selected game's mod library is unavailable.")
+                        gameImporter.import(uri, gameCatalog)
+                    }
                 }
-                result.onSuccess { mods = catalog.all() }
+                result.onSuccess { mods = catalog?.all().orEmpty() }
                     .onFailure { errorMessage = it.message ?: "Could not import this ZIP archive." }
                 busy = false
             }
@@ -91,6 +91,15 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     }
 
     val activeGame = installedGames.firstOrNull { it.key == selectedGameKey }
+    val catalog = remember(context, activeGame?.key) {
+        activeGame?.let { game ->
+            ReEngineModCatalog(ReEngineModStorage.catalogFile(context, game.key)).apply { load() }
+        }
+    }
+    val importer = remember(context, activeGame?.key) {
+        activeGame?.let { ReEngineModImporter(context, it.key) }
+    }
+    LaunchedEffect(catalog) { mods = catalog?.all().orEmpty() }
     ReEngineModsPage(
         installedGames = installedGames,
         selectedGame = activeGame,
@@ -112,7 +121,9 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 }
             }
         },
-        onImportZip = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")) },
+        onImportZip = {
+            if (activeGame != null && !busy) picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+        },
         onToggle = { mod, enabled ->
             busy = true
             errorMessage = null
@@ -120,24 +131,25 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val game = activeGame ?: error("Select an installed game first.")
-                        val archive = ReEngineModStorage.archiveFile(context, mod.id)
+                        val gameCatalog = catalog ?: error("Select an installed game first.")
+                        val archive = ReEngineModStorage.archiveFile(context, game.key, mod.id)
                         if (enabled) {
                             require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
                             ReEngineModInstallEngine.install(archive, game.folder, mod.id)
                         } else {
                             ReEngineModInstallEngine.uninstall(game.folder, mod.id)
                         }
-                        catalog.setInstalledGame(
+                        gameCatalog.setInstalledGame(
                             mod.id,
                             if (enabled) game.key else null,
                             if (enabled) game.name else null,
                         )
-                        catalog.save()
+                        gameCatalog.save()
                     }
                 }
-                result.onSuccess { mods = catalog.all() }
+                result.onSuccess { mods = catalog?.all().orEmpty() }
                     .onFailure {
-                        mods = catalog.all()
+                        mods = catalog?.all().orEmpty()
                         errorMessage = it.message ?: "Mod installation or restore failed."
                     }
                 busy = false
@@ -148,12 +160,14 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val removed = catalog.remove(mod.id)
+                        val gameCatalog = catalog ?: error("Select an installed game first.")
+                        val game = activeGame ?: error("Select an installed game first.")
+                        val removed = gameCatalog.remove(mod.id)
                         try {
-                            catalog.save()
-                            ReEngineModStorage.archiveFile(context, mod.id).delete()
+                            gameCatalog.save()
+                            ReEngineModStorage.archiveFile(context, game.key, mod.id).delete()
                         } catch (error: Exception) {
-                            removed?.let(catalog::put)
+                            removed?.let(gameCatalog::put)
                             throw error
                         }
                     }
@@ -256,7 +270,7 @@ internal fun ReEngineModsPage(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = onImportZip, enabled = !busy, modifier = Modifier.weight(1f)) {
+            Button(onClick = onImportZip, enabled = !busy && selectedGame != null, modifier = Modifier.weight(1f)) {
                 Text(if (busy) "Importing…" else "Import ZIP")
             }
         }
