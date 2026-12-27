@@ -221,6 +221,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "npu" -> R.string.rail_npu to Icons.Filled.Memory
     COMPANIONS_TAB -> R.string.rail_companions to Icons.Filled.Extension
     NEXUS_TAB -> R.string.rail_nexus to Icons.Filled.Build
+    "re-engine-mods" -> R.string.rail_re_engine_mods to Icons.Filled.Extension
     NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
