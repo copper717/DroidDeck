@@ -19,6 +19,9 @@ internal data class ReEngineModEntry(
     val enabled: Boolean = true,
     val importedAt: Long = System.currentTimeMillis(),
     val fileCount: Int = 0,
+    val compatibilityBlocked: Boolean = false,
+    val compatibilityReason: String? = null,
+    val compatibilityFiles: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -28,6 +31,9 @@ internal data class ReEngineModEntry(
         .put("enabled", enabled)
         .put("importedAt", importedAt)
         .put("fileCount", fileCount)
+        .put("compatibilityBlocked", compatibilityBlocked)
+        .put("compatibilityReason", compatibilityReason ?: JSONObject.NULL)
+        .put("compatibilityFiles", JSONArray(compatibilityFiles))
 
     companion object {
         fun fromJson(json: JSONObject): ReEngineModEntry = ReEngineModEntry(
@@ -38,6 +44,11 @@ internal data class ReEngineModEntry(
             enabled = json.optBoolean("enabled", true),
             importedAt = json.optLong("importedAt", 0L),
             fileCount = json.optInt("fileCount", 0).coerceAtLeast(0),
+            compatibilityBlocked = json.optBoolean("compatibilityBlocked", false),
+            compatibilityReason = json.optString("compatibilityReason").takeIf { it.isNotBlank() && it != "null" },
+            compatibilityFiles = (json.optJSONArray("compatibilityFiles") ?: JSONArray()).let { array ->
+                (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+            },
         )
     }
 }
