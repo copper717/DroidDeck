@@ -21,8 +21,8 @@ object AppLanguage {
     @Volatile private var systemLocale: Locale? = null
 
     fun chosen(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, SYSTEM)
-            ?.takeIf { it in supported } ?: SYSTEM
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "en")
+            ?.takeIf { it == SYSTEM || it in supported } ?: "en"
 
     fun setChosen(context: Context, tag: String) {
         val value = if (tag in supported) tag else SYSTEM
