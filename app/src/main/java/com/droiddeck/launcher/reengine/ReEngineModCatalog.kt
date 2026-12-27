@@ -22,6 +22,12 @@ internal data class ReEngineModEntry(
     val compatibilityBlocked: Boolean = false,
     val compatibilityReason: String? = null,
     val compatibilityFiles: List<String> = emptyList(),
+    val installationMethod: String = "UNKNOWN",
+    val installationExplanation: String? = null,
+    val installableNow: Boolean = false,
+    val installedGameKey: String? = null,
+    val installedGameName: String? = null,
+    val installationVerified: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -34,6 +40,12 @@ internal data class ReEngineModEntry(
         .put("compatibilityBlocked", compatibilityBlocked)
         .put("compatibilityReason", compatibilityReason ?: JSONObject.NULL)
         .put("compatibilityFiles", JSONArray(compatibilityFiles))
+        .put("installationMethod", installationMethod)
+        .put("installationExplanation", installationExplanation ?: JSONObject.NULL)
+        .put("installableNow", installableNow)
+        .put("installedGameKey", installedGameKey ?: JSONObject.NULL)
+        .put("installedGameName", installedGameName ?: JSONObject.NULL)
+        .put("installationVerified", installationVerified)
 
     companion object {
         fun fromJson(json: JSONObject): ReEngineModEntry = ReEngineModEntry(
@@ -49,6 +61,12 @@ internal data class ReEngineModEntry(
             compatibilityFiles = (json.optJSONArray("compatibilityFiles") ?: JSONArray()).let { array ->
                 (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
             },
+            installationMethod = json.optString("installationMethod", "UNKNOWN"),
+            installationExplanation = json.optString("installationExplanation").takeIf { it.isNotBlank() && it != "null" },
+            installableNow = json.optBoolean("installableNow", false),
+            installedGameKey = json.optString("installedGameKey").takeIf { it.isNotBlank() && it != "null" },
+            installedGameName = json.optString("installedGameName").takeIf { it.isNotBlank() && it != "null" },
+            installationVerified = json.optBoolean("installationVerified", false),
         )
     }
 }
@@ -70,6 +88,17 @@ internal class ReEngineModCatalog(private val file: File) {
     fun setEnabled(id: String, enabled: Boolean): Boolean {
         val entry = entries[id] ?: return false
         entries[id] = entry.copy(enabled = enabled)
+        return true
+    }
+
+    fun setInstalledGame(id: String, gameKey: String?, gameName: String?): Boolean {
+        val entry = entries[id] ?: return false
+        entries[id] = entry.copy(
+            enabled = gameKey != null,
+            installedGameKey = gameKey,
+            installedGameName = gameName,
+            installationVerified = false,
+        )
         return true
     }
 
