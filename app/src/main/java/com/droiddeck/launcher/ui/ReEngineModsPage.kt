@@ -123,9 +123,21 @@ internal fun ReEngineModsPage(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (mod.compatibilityBlocked || mod.compatibilityReason != null) {
+                                    Text(
+                                        text = (if (mod.compatibilityBlocked) "✕ Windows-only / blocked: " else "⚠ Compatibility unverified: ") +
+                                            (mod.compatibilityReason ?: "Review mod requirements before use."),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (mod.compatibilityBlocked) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.tertiary,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                             Switch(
                                 checked = mod.enabled,
+                                enabled = !mod.compatibilityBlocked,
                                 onCheckedChange = { onToggle(mod, it) },
                             )
                             OutlinedButton(onClick = { onRemove(mod) }) {
