@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
+import java.security.MessageDigest
 
 /**
  * RE Engine mod installer. It identifies the mod's delivery method before touching
@@ -124,7 +125,8 @@ internal object ReEngineModInstallEngine {
                 val target = safeChild(gameDir, relative)
                 require(!target.isDirectory) { "Mod target is a directory: $relative" }
                 val backup = safeChild(backupDir, relative)
-                if (target.exists()) {
+                val hadOriginal = target.exists()
+                if (hadOriginal) {
                     // Don't overwrite files managed by another mod or pre-existing mod-manager backup.
                     require(!isManagedByAnotherMod(stateDir, modId, relative)) {
                         "File conflict with another installed mod: $relative"
@@ -132,7 +134,12 @@ internal object ReEngineModInstallEngine {
                     backup.parentFile?.mkdirs()
                     target.copyTo(backup, overwrite = false)
                 }
-                records.put(JSONObject().put("path", relative).put("hadOriginal", target.exists()))
+                records.put(
+                    JSONObject()
+                        .put("path", relative)
+                        .put("hadOriginal", hadOriginal)
+                        .put("installedSha256", sha256(staged))
+                )
                 target.parentFile?.mkdirs()
                 Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 installed += target
@@ -157,13 +164,27 @@ internal object ReEngineModInstallEngine {
         val root = JSONObject(manifest.readText())
         val records = root.optJSONArray("files") ?: JSONArray()
         val backupDir = File(stateDir, "backups/$modId")
+        // Preflight every target before changing anything, so an external game update
+        // cannot cause a half-uninstalled mod or have its files overwritten.
+        for (i in 0 until records.length()) {
+            val record = records.getJSONObject(i)
+            val relative = record.getString("path")
+            val target = safeChild(gameDir, relative)
+            require(target.isFile && sha256(target) == record.optString("installedSha256")) {
+                "Installed file changed since this mod was enabled ($relative). Restore or inspect it manually; no files were removed."
+            }
+            if (record.optBoolean("hadOriginal")) {
+                require(safeChild(backupDir, relative).isFile) {
+                    "Original backup missing for $relative; refusing destructive uninstall"
+                }
+            }
+        }
         for (i in records.length() - 1 downTo 0) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
             val target = safeChild(gameDir, relative)
             if (record.optBoolean("hadOriginal")) {
                 val backup = safeChild(backupDir, relative)
-                require(backup.isFile) { "Original backup missing for $relative; refusing destructive uninstall" }
                 backup.copyTo(target, overwrite = true)
                 backup.delete()
             } else {
@@ -172,6 +193,19 @@ internal object ReEngineModInstallEngine {
         }
         manifest.delete()
         deleteTree(backupDir)
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun isManagedByAnotherMod(stateDir: File, modId: String, relative: String): Boolean {
