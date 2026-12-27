@@ -12,9 +12,11 @@ import java.util.UUID
  * Imports a user-selected ZIP into DroidDeck's private RE Engine mod library.
  * The original game directory is never touched by this class.
  */
-internal class ReEngineModImporter(context: Context) {
+internal class ReEngineModImporter(context: Context, gameKey: String) {
     private val resolver: ContentResolver = context.contentResolver
-    private val libraryDir = File(context.filesDir, "re-engine-mods")
+    private val libraryDir = ReEngineModStorage.gameLibraryDir(context, gameKey)
+    private val archiveDirectory = File(libraryDir, "archives")
+    private val catalogGameKey = gameKey
     private val appContext = context
 
     data class ImportResult(
@@ -29,9 +31,9 @@ internal class ReEngineModImporter(context: Context) {
             "Choose a ZIP mod archive"
         }
 
-        libraryDir.mkdirs()
+        archiveDirectory.mkdirs()
         val id = UUID.randomUUID().toString()
-        val archive = ReEngineModStorage.archiveFile(appContext, id)
+        val archive = ReEngineModStorage.archiveFile(appContext, catalogGameKey, id)
         try {
             val input = resolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("Android could not open the selected file")
@@ -68,6 +70,7 @@ internal class ReEngineModImporter(context: Context) {
                 installationMethod = installation.method.name,
                 installationExplanation = installation.explanation,
                 installableNow = installation.installableNow && compatibility.status != ReEngineModCompatibility.Status.BLOCKED,
+                installedGameKey = catalogGameKey,
             )
             catalog.put(entry)
             try {
