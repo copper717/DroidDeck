@@ -16,6 +16,11 @@ class ReEngineModArchiveTest {
     }
 
     @Test
+    fun acceptsZipDirectoryEntries() {
+        assertEquals("natives", ReEngineModArchive.normalizeEntryPath("natives/"))
+    }
+
+    @Test
     fun normalizesWindowsSeparators() {
         assertEquals(
             "natives/x64/file.bin",
