@@ -108,6 +108,14 @@ internal object ReEngineModInstallEngine {
         stageDir.mkdirs()
         val records = JSONArray()
         val installed = ArrayList<File>()
+        data class OwnershipTransfer(
+            val ownerManifest: File,
+            val manifestBefore: String,
+            val target: File,
+            val displacedCopy: File,
+            val ownerBackup: File?,
+        )
+        val ownershipTransfers = ArrayList<OwnershipTransfer>()
 
         try {
             ZipFile(archive).use { zip ->
@@ -125,19 +133,34 @@ internal object ReEngineModInstallEngine {
                 val target = safeChild(gameDir, relative)
                 require(!target.isDirectory) { "Mod target is a directory: $relative" }
                 val backup = safeChild(backupDir, relative)
+                var ownerBackupToDelete: File? = null
+                var owner = if (target.exists()) findOtherModOwner(stateDir, modId, relative, target) else null
+                if (owner != null) {
+                    require(owner.installedCopyMatches) {
+                        "The conflicting file for ${owner.title ?: owner.modId} has changed since installation ($relative). It was not deleted or replaced because its original contents cannot be verified."
+                    }
+                    require(!owner.hadOriginal || owner.backupFile?.isFile == true) {
+                        "The original game file backup for ${owner.title ?: owner.modId} is missing ($relative). No files were changed."
+                    }
+                    val ownerManifest = owner.manifestFile
+                    val manifestBefore = ownerManifest.readText()
+                    val displacedCopy = File(stageDir, "ownership-rollback-${ownershipTransfers.size}.bin")
+                    target.copyTo(displacedCopy, overwrite = true)
+                    // Return this path to its pre-mod state before transferring ownership.
+                    if (owner.hadOriginal) {
+                        owner.backupFile!!.copyTo(target, overwrite = true)
+                        ownerBackupToDelete = owner.backupFile
+                    } else {
+                        require(target.delete()) { "Could not safely remove the previous mod's file ($relative)" }
+                    }
+                    ownershipTransfers += OwnershipTransfer(
+                        ownerManifest, manifestBefore, target, displacedCopy, ownerBackupToDelete
+                    )
+                    removeOwnedPathFromManifest(ownerManifest, relative)
+                    owner = null
+                }
                 val hadOriginal = target.exists()
                 if (hadOriginal) {
-                    // Don't overwrite files managed by another mod or pre-existing mod-manager backup.
-                    val owner = findOtherModOwner(stateDir, modId, relative, target)
-                    require(owner == null) {
-                        val ownerName = owner?.title?.takeIf { it.isNotBlank() } ?: owner?.modId
-                        val state = if (owner?.installedCopyMatches == true) {
-                            "its installed copy is still present"
-                        } else {
-                            "the file has changed since that mod was installed"
-                        }
-                        "File conflict with another installed mod (${ownerName ?: "unknown mod"}; $state): $relative. Disable that mod first to restore its original file."
-                    }
                     backup.parentFile?.mkdirs()
                     target.copyTo(backup, overwrite = false)
                 }
@@ -160,11 +183,19 @@ internal object ReEngineModInstallEngine {
                     .toString()
             )
             Files.move(tempManifest.toPath(), manifest.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            ownershipTransfers.forEach { transfer -> transfer.ownerBackup?.delete() }
             deleteTree(stageDir)
             return analysis
         } catch (error: Exception) {
             installed.forEach { it.delete() }
             restoreFromRecords(gameDir, backupDir, records)
+            ownershipTransfers.asReversed().forEach { transfer ->
+                runCatching {
+                    transfer.target.parentFile?.mkdirs()
+                    transfer.displacedCopy.copyTo(transfer.target, overwrite = true)
+                    transfer.ownerManifest.writeText(transfer.manifestBefore)
+                }
+            }
             deleteTree(stageDir)
             throw error
         }
@@ -225,6 +256,9 @@ internal object ReEngineModInstallEngine {
         val modId: String,
         val title: String?,
         val installedCopyMatches: Boolean,
+        val hadOriginal: Boolean,
+        val backupFile: File?,
+        val manifestFile: File,
     )
 
     private fun findOtherModOwner(
@@ -244,14 +278,38 @@ internal object ReEngineModInstallEngine {
                         .firstOrNull { it.optString("path") == relative }
                         ?: return@runCatching null
                     val recordedHash = record.optString("installedSha256")
+                    val hadOriginal = record.optBoolean("hadOriginal")
+                    val backupFile = if (hadOriginal) {
+                        File(stateDir, "backups/${manifest.nameWithoutExtension}/$relative")
+                    } else null
                     ModFileOwner(
                         modId = root.optString("modId", manifest.nameWithoutExtension),
                         title = root.optString("title").takeIf { it.isNotBlank() && it != "null" },
                         installedCopyMatches = recordedHash.isNotBlank() &&
                             currentTarget.isFile && sha256(currentTarget) == recordedHash,
+                        hadOriginal = hadOriginal,
+                        backupFile = backupFile,
+                        manifestFile = manifest,
                     )
                 }.getOrNull()
             }
+    }
+
+    private fun removeOwnedPathFromManifest(manifest: File, relative: String) {
+        val root = JSONObject(manifest.readText())
+        val files = root.optJSONArray("files") ?: JSONArray()
+        val retained = JSONArray()
+        for (index in 0 until files.length()) {
+            val record = files.getJSONObject(index)
+            if (record.optString("path") != relative) retained.put(record)
+        }
+        root.put("files", retained)
+        val partial = File(manifest.parentFile, manifest.name + ".part")
+        partial.writeText(root.toString())
+        Files.move(
+            partial.toPath(), manifest.toPath(),
+            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
+        )
     }
 
     private fun restoreFromRecords(gameDir: File, backupDir: File, records: JSONArray) {
