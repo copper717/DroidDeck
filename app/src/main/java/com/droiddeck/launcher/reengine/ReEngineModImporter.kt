@@ -27,18 +27,18 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
 
     fun import(uri: Uri, catalog: ReEngineModCatalog): ImportResult {
         val originalName = queryDisplayName(uri)
-        require(originalName.endsWith(".zip", ignoreCase = true)) {
-            "Choose a ZIP mod archive"
-        }
+        val extension = originalName.substringAfterLast('.', "").lowercase()
+        require(extension in setOf("zip", "rar", "7z")) { "Choose a ZIP, RAR or 7z mod archive" }
 
         archiveDirectory.mkdirs()
         val id = UUID.randomUUID().toString()
         val archive = ReEngineModStorage.archiveFile(appContext, catalogGameKey, id)
+        val download = File(archiveDirectory, "$id.import")
         try {
             val input = resolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("Android could not open the selected file")
             input.use { source ->
-                FileOutputStream(archive).use { destination ->
+                FileOutputStream(download).use { destination ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var copied = 0L
                     while (true) {
@@ -46,7 +46,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                         if (read < 0) break
                         copied += read
                         require(copied <= MAX_ARCHIVE_BYTES) {
-                            "Mod ZIP is larger than the 2 GiB import limit"
+                            "Mod archive is larger than the 2 GiB import limit"
                         }
                         destination.write(buffer, 0, read)
                     }
@@ -54,10 +54,16 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                 }
             }
 
+            if (extension == "zip") {
+                require(download.renameTo(archive)) { "Could not store the mod archive" }
+            } else {
+                ReEngineModRepack.toZip(download, archive)
+                download.delete()
+            }
             val preview = ReEngineModArchive.inspect(archive)
             val compatibility = ReEngineModCompatibility.analyze(preview.files)
             val installation = ReEngineModInstallEngine.analyze(archive, gameName)
-            val title = originalName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "RE Engine Mod" }
+            val title = originalName.substringBeforeLast('.').ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
                 title = title,
@@ -80,6 +86,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
             }
             return ImportResult(entry, archive, preview)
         } catch (error: Exception) {
+            download.delete()
             archive.delete()
             throw error
         }
