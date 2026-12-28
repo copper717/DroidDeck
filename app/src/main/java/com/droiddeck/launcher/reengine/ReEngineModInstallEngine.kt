@@ -90,7 +90,7 @@ internal object ReEngineModInstallEngine {
     }
 
     /** Installs supported loose-file mods and records exact files/backups for reversible uninstall. */
-    fun install(archive: File, gameDir: File, modId: String): Analysis {
+    fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null): Analysis {
         require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
         require(gameDir.isDirectory && gameDir.canWrite()) { "DroidDeck cannot write to this game's folder" }
         val analysis = analyze(archive)
@@ -128,8 +128,15 @@ internal object ReEngineModInstallEngine {
                 val hadOriginal = target.exists()
                 if (hadOriginal) {
                     // Don't overwrite files managed by another mod or pre-existing mod-manager backup.
-                    require(!isManagedByAnotherMod(stateDir, modId, relative)) {
-                        "File conflict with another installed mod: $relative"
+                    val owner = findOtherModOwner(stateDir, modId, relative, target)
+                    require(owner == null) {
+                        val ownerName = owner?.title?.takeIf { it.isNotBlank() } ?: owner?.modId
+                        val state = if (owner?.installedCopyMatches == true) {
+                            "its installed copy is still present"
+                        } else {
+                            "the file has changed since that mod was installed"
+                        }
+                        "File conflict with another installed mod (${ownerName ?: "unknown mod"}; $state): $relative. Disable that mod first to restore its original file."
                     }
                     backup.parentFile?.mkdirs()
                     target.copyTo(backup, overwrite = false)
@@ -145,7 +152,13 @@ internal object ReEngineModInstallEngine {
                 installed += target
             }
             val tempManifest = File(stateDir, "$modId.json.part")
-            tempManifest.writeText(JSONObject().put("modId", modId).put("files", records).toString())
+            tempManifest.writeText(
+                JSONObject()
+                    .put("modId", modId)
+                    .put("title", modTitle ?: JSONObject.NULL)
+                    .put("files", records)
+                    .toString()
+            )
             Files.move(tempManifest.toPath(), manifest.toPath(), StandardCopyOption.ATOMIC_MOVE)
             deleteTree(stageDir)
             return analysis
@@ -208,14 +221,36 @@ internal object ReEngineModInstallEngine {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun isManagedByAnotherMod(stateDir: File, modId: String, relative: String): Boolean {
+    private data class ModFileOwner(
+        val modId: String,
+        val title: String?,
+        val installedCopyMatches: Boolean,
+    )
+
+    private fun findOtherModOwner(
+        stateDir: File,
+        modId: String,
+        relative: String,
+        currentTarget: File,
+    ): ModFileOwner? {
         return stateDir.listFiles().orEmpty()
             .filter { it.isFile && it.extension.equals("json", ignoreCase = true) && it.nameWithoutExtension != modId }
-            .any { manifest ->
+            .firstNotNullOfOrNull { manifest ->
                 runCatching {
-                    val files = JSONObject(manifest.readText()).optJSONArray("files") ?: JSONArray()
-                    (0 until files.length()).any { index -> files.getJSONObject(index).optString("path") == relative }
-                }.getOrDefault(false)
+                    val root = JSONObject(manifest.readText())
+                    val files = root.optJSONArray("files") ?: JSONArray()
+                    val record = (0 until files.length())
+                        .map { files.getJSONObject(it) }
+                        .firstOrNull { it.optString("path") == relative }
+                        ?: return@runCatching null
+                    val recordedHash = record.optString("installedSha256")
+                    ModFileOwner(
+                        modId = root.optString("modId", manifest.nameWithoutExtension),
+                        title = root.optString("title").takeIf { it.isNotBlank() && it != "null" },
+                        installedCopyMatches = recordedHash.isNotBlank() &&
+                            currentTarget.isFile && sha256(currentTarget) == recordedHash,
+                    )
+                }.getOrNull()
             }
     }
 
