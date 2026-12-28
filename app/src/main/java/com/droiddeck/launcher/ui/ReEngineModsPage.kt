@@ -39,6 +39,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +61,7 @@ import kotlinx.coroutines.withContext
 
 /** Compact, consistently sized mod artwork, matching the visual rhythm of Nexus mod tiles. */
 @Composable
-private fun ReEngineModArtwork(installationMethod: String) {
+private fun ReEngineModArtwork(installationMethod: String, thumbnailPath: String?) {
     val method = installationMethod.uppercase()
     val icon: ImageVector = when {
         "PAK" in method || "ARCHIVE" in method -> Icons.Outlined.Layers
@@ -74,7 +76,9 @@ private fun ReEngineModArtwork(installationMethod: String) {
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
+        if (!thumbnailPath.isNullOrBlank() && File(thumbnailPath).isFile) {
+            AsyncImage(model = File(thumbnailPath), contentDescription = "Mod preview", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -376,7 +380,7 @@ internal fun ReEngineModsPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            ReEngineModArtwork(mod.installationMethod)
+                            ReEngineModArtwork(mod.installationMethod, mod.thumbnailPath)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
