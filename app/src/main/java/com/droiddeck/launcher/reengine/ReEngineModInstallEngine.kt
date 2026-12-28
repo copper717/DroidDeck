@@ -481,7 +481,12 @@ internal object ReEngineModInstallEngine {
                         put(JSONObject()
                             .put("index", entry.index)
                             .put("lowerHash", entry.lowerHash)
-                            .put("upperHash", entry.upperHash))
+                            .put("upperHash", entry.upperHash)
+                            .put("dataOffset", entry.dataOffset)
+                            .put("storedSize", entry.storedSize)
+                            .put("unpackedSize", entry.unpackedSize)
+                            .put("attributes", entry.attributes)
+                            .put("checksum", entry.checksum))
                     }
                 }
                 put(JSONObject().put("path", record.path).put("entries", entries))
@@ -506,6 +511,11 @@ internal object ReEngineModInstallEngine {
                             entry.getInt("index"),
                             entry.getInt("lowerHash"),
                             entry.getInt("upperHash"),
+                            entry.getLong("dataOffset"),
+                            entry.getLong("storedSize"),
+                            entry.getLong("unpackedSize"),
+                            entry.getLong("attributes"),
+                            entry.getLong("checksum"),
                         ))
                     }
                 }
