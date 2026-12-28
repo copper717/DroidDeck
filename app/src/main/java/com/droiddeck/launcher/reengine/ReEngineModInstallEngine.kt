@@ -72,12 +72,12 @@ internal object ReEngineModInstallEngine {
         }
     }
 
-    fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null): Analysis {
+    fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null, gameName: String? = null): Analysis {
         require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
         require(gameDir.isDirectory && gameDir.canWrite()) { "DroidDeck cannot write to this game's folder" }
         recoverTransactions(gameDir, modId)
 
-        val analysis = analyze(archive)
+        val analysis = analyze(archive, gameName)
         require(analysis.installableNow) { analysis.explanation }
         val targetFiles = analysis.files.filter { it.startsWith("natives/", true) }
         require(targetFiles.isNotEmpty()) { "No native files found after archive layout detection" }

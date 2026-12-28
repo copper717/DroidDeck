@@ -172,7 +172,14 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                         val archive = ReEngineModStorage.archiveFile(context, game.key, mod.id)
                         if (enabled) {
                             require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
-                            ReEngineModInstallEngine.install(archive, game.folder, mod.id, mod.title)
+                            val analysis = ReEngineModInstallEngine.install(
+                                archive, game.folder, mod.id, mod.title, game.name,
+                            )
+                            gameCatalog.put(mod.copy(
+                                installationMethod = analysis.method.name,
+                                installationExplanation = "${analysis.gameProfile}: ${analysis.explanation}",
+                                installableNow = analysis.installableNow,
+                            ))
                         } else {
                             ReEngineModInstallEngine.uninstall(game.folder, mod.id)
                         }

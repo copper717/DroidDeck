@@ -28,6 +28,23 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun installUsesSelectedGameProfileAndReturnsThatAnalysis() {
+        val archive = zip("natives/x64/objectroot/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        try {
+            val result = ReEngineModInstallEngine.install(
+                archive, gameDir, "profile-mod", "Profile Mod", "Resident Evil 2",
+            )
+            assertEquals("Resident Evil 2 profile", result.gameProfile)
+            assertEquals(ReEngineModInstallEngine.Method.NATIVE_LOOSE_FILES, result.method)
+            assertTrue(result.installableNow)
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun detectsPakArchivesButNeverClaimsTheyAreInstallable() {
         val archive = zip("pak_mods/example.pak")
         try {
