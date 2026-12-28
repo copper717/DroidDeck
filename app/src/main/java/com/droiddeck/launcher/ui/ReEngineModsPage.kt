@@ -183,7 +183,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                             val analysis = ReEngineModInstallEngine.install(
                                 archive, game.folder, mod.id, mod.title, game.name,
                             )
-                            if (analysis.files.any { it.equals("dinput8.dll", true) }) GameEnvironmentStore.setDefault(context, game.profileKey, "WINEDLLOVERRIDES", "dinput8=n,b")
+                            if (analysis.files.any { it.equals("dinput8.dll", true) }) GameEnvironmentStore.addDllOverride(context, game.profileKey, "dinput8", "n,b")
                             gameCatalog.put(mod.copy(
                                 installationMethod = analysis.method.name,
                                 installationExplanation = "${analysis.gameProfile}: ${analysis.explanation}",
