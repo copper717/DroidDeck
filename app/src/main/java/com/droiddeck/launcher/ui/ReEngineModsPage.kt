@@ -132,7 +132,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                     }
                 }
                 result.onSuccess { mods = catalog?.all().orEmpty() }
-                    .onFailure { errorMessage = it.message ?: "Could not import this ZIP archive." }
+                    .onFailure { errorMessage = it.message ?: "Could not import this archive." }
                 busy = false
             }
         }
@@ -159,7 +159,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             }
         },
         onImportZip = {
-            if (activeGame != null && !busy) picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+            if (activeGame != null && !busy) picker.launch(arrayOf("application/zip", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed", "application/octet-stream", "*/*"))
         },
         onToggle = { mod, enabled ->
             busy = true
@@ -315,7 +315,7 @@ internal fun ReEngineModsPage(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(onClick = onImportZip, enabled = !busy && selectedGame != null, modifier = Modifier.weight(1f)) {
-                Text(if (busy) "Importing…" else "Import ZIP")
+                Text(if (busy) "Importing…" else "Import ZIP, RAR or 7z")
             }
         }
 
@@ -351,7 +351,7 @@ internal fun ReEngineModsPage(
                 ) {
                     Text("No mods imported", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Import a ZIP mod archive to inspect its file list and compatibility hints.",
+                        "Import a ZIP, RAR or 7z mod archive to inspect its file list and compatibility hints.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
