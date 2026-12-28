@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.zip.ZipFile
 
 /**
  * Imports a user-selected ZIP into DroidDeck's private RE Engine mod library.
@@ -61,6 +62,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                 download.delete()
             }
             val preview = ReEngineModArchive.inspect(archive)
+            val thumbnail = extractThumbnail(archive, ReEngineModStorage.thumbnailFile(appContext, catalogGameKey, id))
             val compatibility = ReEngineModCompatibility.analyze(preview.files)
             val installation = ReEngineModInstallEngine.analyze(archive, gameName)
             val title = originalName.substringBeforeLast('.').ifBlank { "RE Engine Mod" }
@@ -68,6 +70,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                 id = id,
                 title = title,
                 archiveName = originalName,
+                thumbnailPath = thumbnail?.absolutePath,
                 enabled = false,
                 fileCount = preview.files.size,
                 compatibilityBlocked = compatibility.status == ReEngineModCompatibility.Status.BLOCKED,
@@ -88,7 +91,46 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
         } catch (error: Exception) {
             download.delete()
             archive.delete()
+            ReEngineModStorage.thumbnailFile(appContext, catalogGameKey, id).delete()
             throw error
+        }
+    }
+
+
+    /** Extracts one bounded image preview; no arbitrary archive paths are written to disk. */
+    private fun extractThumbnail(archive: File, destination: File): File? {
+        val preferred = listOf("preview.jpg", "preview.jpeg", "preview.png", "preview.webp",
+            "thumbnail.jpg", "thumbnail.png", "mod.jpg", "mod.png")
+        ZipFile(archive).use { zip ->
+            val entries = zip.entries()
+            val candidates = mutableListOf<java.util.zip.ZipEntry>()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                val name = entry.name.substringAfterLast('/').lowercase()
+                if (!entry.isDirectory && entry.size in 1..(8L * 1024 * 1024) &&
+                    (name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp"))) {
+                    candidates += entry
+                }
+            }
+            val chosen = candidates.minByOrNull { entry ->
+                val index = preferred.indexOf(entry.name.substringAfterLast('/').lowercase())
+                if (index < 0) Int.MAX_VALUE else index
+            } ?: return null
+            destination.parentFile?.mkdirs()
+            zip.getInputStream(chosen).use { input ->
+                FileOutputStream(destination).use { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 8 * 1024 * 1024) { destination.delete(); return null }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            return destination.takeIf { it.isFile && it.length() > 0 }
         }
     }
 
