@@ -40,7 +40,8 @@ internal object ReEngineModInstallEngine {
         }
         val requirements = buildList {
             if (hasFrameworkLayout) add("REFramework (dinput8.dll) under Proton")
-            if (hasPak || hasNative) add("PAK patch slot")
+            if (hasPak) add("PAK patch slot")
+            if (hasNative) add("Original PAK entry invalidation")
             if (hasUnsupportedLoader) add("Unsupported loader")
             if (hasWindowsLoader) add("Windows executable or native loader")
         }
@@ -62,7 +63,7 @@ internal object ReEngineModInstallEngine {
             hasWindowsLoader -> "Contains Windows loader or patcher files other than REFramework's dinput8.dll. Nothing is installed."
             hasUnsupportedLoader -> "Needs a loader that is not supported. Nothing is installed."
             method == Method.UNKNOWN -> "No supported RE Engine layout was found. Nothing is installed."
-            else -> "Natives and PAK files are added as patch PAKs; REFramework files are copied with backups. Copying does not prove in-game loading."
+            else -> "Native files are installed loose after matching original PAK entries are invalidated; supplied PAK files are added as patch archives. Copying does not prove in-game loading."
         }
         return Analysis(method, paths, explanation, supported, requirements, profile)
     }
@@ -89,6 +90,7 @@ internal object ReEngineModInstallEngine {
         File(stageDir, ".install-staging").writeText("1")
 
         val planned = JSONArray()
+        var pakInvalidations: List<PakInvalidationRecord> = emptyList()
         try {
             val targets = stageFiles(archive, gameDir, stageDir, analysis.files)
             require(targets.isNotEmpty()) { "No installable files found after archive layout detection" }
@@ -119,12 +121,16 @@ internal object ReEngineModInstallEngine {
                     .put("installedSha256", sha256(staged)))
             }
 
+            val nativePaths = analysis.files.filter { it.startsWith("natives/", true) }
+            pakInvalidations = planPakInvalidations(gameDir, nativePaths, backupDir)
             writeAtomic(journal, JSONObject()
-                .put("version", 1)
+                .put("version", 2)
                 .put("modId", modId)
                 .put("files", planned)
+                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
                 .toString())
 
+            applyPakInvalidations(gameDir, pakInvalidations)
             for (index in 0 until planned.length()) {
                 val record = planned.getJSONObject(index)
                 val target = safeChild(gameDir, record.getString("path"))
@@ -139,10 +145,11 @@ internal object ReEngineModInstallEngine {
                 .put("modId", modId)
                 .put("title", modTitle ?: JSONObject.NULL)
                 .put("files", planned)
+                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
                 .toString())
             runCatching { journal.delete() }
             runCatching { deleteTree(stageDir) }
-            if ((0 until planned.length()).none { planned.getJSONObject(it).optBoolean("hadOriginal") }) {
+            if (pakInvalidations.isEmpty() && (0 until planned.length()).none { planned.getJSONObject(it).optBoolean("hadOriginal") }) {
                 runCatching { deleteTree(backupDir) }
             }
             return analysis
@@ -172,8 +179,15 @@ internal object ReEngineModInstallEngine {
         val stateDir = File(gameDir, STATE_DIRECTORY)
         val manifest = File(stateDir, "$modId.json")
         require(manifest.isFile) { "This mod is not installed in the selected game" }
-        val records = JSONObject(manifest.readText()).optJSONArray("files")
+        val manifestRoot = JSONObject(manifest.readText())
+        val records = manifestRoot.optJSONArray("files")
             ?: throw IllegalStateException("The installation record is damaged; no files were changed.")
+        val pakInvalidations = decodePakInvalidations(manifestRoot)
+        for (invalidation in pakInvalidations) {
+            require(safeChild(backupDir, "paks/${invalidation.path}").isFile) {
+                "Original PAK backup missing for ${invalidation.path}; refusing destructive uninstall."
+            }
+        }
         val backupDir = File(stateDir, "backups/$modId")
         val stageDir = File(stateDir, "uninstall-stage-$modId")
         val journal = File(stateDir, "$modId.uninstall-transaction.json")
@@ -211,11 +225,13 @@ internal object ReEngineModInstallEngine {
             }
 
             writeAtomic(journal, JSONObject()
-                .put("version", 1)
+                .put("version", 2)
                 .put("modId", modId)
                 .put("files", planned)
+                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
                 .toString())
 
+            restorePakInvalidations(gameDir, pakInvalidations)
             for (i in planned.length() - 1 downTo 0) {
                 val record = planned.getJSONObject(i)
                 val target = safeChild(gameDir, record.getString("path"))
@@ -276,8 +292,10 @@ internal object ReEngineModInstallEngine {
     }
 
     private fun rollbackUninstall(gameDir: File, stageDir: File, journal: File) {
-        val records = JSONObject(journal.readText()).optJSONArray("files")
+        val root = JSONObject(journal.readText())
+        val records = root.optJSONArray("files")
             ?: throw IllegalStateException("Uninstall recovery record is damaged; staged files were preserved.")
+        applyPakInvalidations(gameDir, decodePakInvalidations(root))
         for (i in records.length() - 1 downTo 0) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
@@ -336,6 +354,7 @@ internal object ReEngineModInstallEngine {
         val root = JSONObject(journal.readText())
         val records = root.optJSONArray("files")
             ?: throw IllegalStateException("Installation recovery record is damaged; backups were preserved.")
+        restorePakInvalidations(gameDir, decodePakInvalidations(root))
         for (i in records.length() - 1 downTo 0) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
@@ -407,29 +426,119 @@ internal object ReEngineModInstallEngine {
                 zip.getInputStream(entries[index]).use { input -> FileOutputStream(staged).use { output -> input.copyTo(output); output.fd.sync() } }
                 return staged
             }
-            val packNatives = resolveExistingCase(gameDir, ReEngineModPak.BASE).isFile
-            val natives = ArrayList<Pair<String, File>>()
+            val nativePaths = ArrayList<String>()
             val paks = ArrayList<Int>()
             paths.forEach { require(it in names) { "Archive entry missing: $it" } }
             for ((index, name) in names.withIndex()) when {
                 name.startsWith("reframework/", true) || name.equals("dinput8.dll", true) -> { extract(index, name); targets += name to name }
-                name.startsWith("natives/", true) && packNatives -> natives += name to extract(index, "raw/$index")
-                name.startsWith("natives/", true) -> { extract(index, name); targets += name to name }
+                name.startsWith("natives/", true) -> { extract(index, name); targets += name to name; nativePaths += name }
                 name.endsWith(".pak", true) -> paks += index
             }
-            if (paks.isNotEmpty() || natives.isNotEmpty()) {
+            if (paks.isNotEmpty() || nativePaths.isNotEmpty()) {
                 require(resolveExistingCase(gameDir, ReEngineModPak.BASE).isFile) { "${ReEngineModPak.BASE} was not found; this does not look like a supported RE Engine game." }
-                var slot = 1
-                fun nextSlot(): String { while (resolveExistingCase(gameDir, ReEngineModPak.patchName(slot)).exists()) slot++; return ReEngineModPak.patchName(slot++) }
-                for (index in paks.sortedBy { names[it].lowercase() }) { val staged = "pak/$index.pak"; extract(index, staged); targets += staged to nextSlot() }
-                if (natives.isNotEmpty()) {
-                    val pak = safeChild(stageDir, "pak/natives.pak")
-                    require(pak.parentFile?.exists() == true || pak.parentFile?.mkdirs() == true) { "Could not create staging folder" }
-                    ReEngineModPak.write(pak, natives); targets += "pak/natives.pak" to nextSlot()
+                val existingSlots = gameDir.listFiles().orEmpty().mapNotNull { ReEngineModPak.slotOf(it.name) }
+                var slot = (existingSlots.maxOrNull() ?: 0) + 1
+                fun nextSlot(): String {
+                    while (resolveExistingCase(gameDir, ReEngineModPak.patchName(slot)).exists()) slot++
+                    return ReEngineModPak.patchName(slot++)
+                }
+                for (index in paks.sortedBy { names[it].lowercase() }) {
+                    val staged = "pak/$index.pak"
+                    extract(index, staged)
+                    targets += staged to nextSlot()
                 }
             }
         }
         return targets
+    }
+
+    private data class PakInvalidationRecord(
+        val path: String,
+        val entries: List<ReEngineModPakInvalidator.Entry>,
+    )
+
+    private fun planPakInvalidations(
+        gameDir: File,
+        nativePaths: List<String>,
+        backupDir: File,
+    ): List<PakInvalidationRecord> {
+        if (nativePaths.isEmpty()) return emptyList()
+        val archives = gameDir.listFiles().orEmpty().filter { file ->
+            file.isFile && (file.name.equals(ReEngineModPak.BASE, true) || ReEngineModPak.slotOf(file.name) != null)
+        }.sortedBy { it.name.lowercase() }
+        val planned = ArrayList<PakInvalidationRecord>()
+        for (archive in archives) {
+            val matches = ReEngineModPakInvalidator.inspect(archive, nativePaths).entries
+            if (matches.isEmpty()) continue
+            require(archive.canWrite()) { "Game PAK is read-only and cannot be safely invalidated: ${archive.name}" }
+            val relative = archive.name
+            val backup = safeChild(backupDir, "paks/$relative")
+            require(backup.parentFile?.exists() == true || backup.parentFile?.mkdirs() == true) {
+                "Could not create original PAK backup folder for $relative"
+            }
+            archive.copyTo(backup, overwrite = false)
+            FileOutputStream(backup, true).use { it.fd.sync() }
+            planned += PakInvalidationRecord(relative, matches)
+        }
+        return planned
+    }
+
+    private fun encodePakInvalidations(records: List<PakInvalidationRecord>): JSONArray =
+        JSONArray().apply {
+            records.forEach { record ->
+                val entries = JSONArray().apply {
+                    record.entries.forEach { entry ->
+                        put(JSONObject()
+                            .put("index", entry.index)
+                            .put("lowerHash", entry.lowerHash)
+                            .put("upperHash", entry.upperHash))
+                    }
+                }
+                put(JSONObject().put("path", record.path).put("entries", entries))
+            }
+        }
+
+    private fun decodePakInvalidations(root: JSONObject): List<PakInvalidationRecord> {
+        val array = root.optJSONArray("pakInvalidations") ?: return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i)
+                    ?: throw IllegalStateException("PAK invalidation record is damaged; recovery data was preserved.")
+                val path = ReEngineModArchive.normalizeEntryPath(item.optString("path"))
+                    ?: throw IllegalStateException("PAK invalidation record contains an unsafe archive path.")
+                val entriesArray = item.optJSONArray("entries")
+                    ?: throw IllegalStateException("PAK invalidation entry list is missing.")
+                val entries = buildList {
+                    for (j in 0 until entriesArray.length()) {
+                        val entry = entriesArray.optJSONObject(j)
+                            ?: throw IllegalStateException("PAK invalidation entry is damaged.")
+                        add(ReEngineModPakInvalidator.Entry(
+                            entry.getInt("index"),
+                            entry.getInt("lowerHash"),
+                            entry.getInt("upperHash"),
+                        ))
+                    }
+                }
+                require(entries.isNotEmpty()) { "PAK invalidation record contains no entries." }
+                add(PakInvalidationRecord(path, entries))
+            }
+        }
+    }
+
+    private fun applyPakInvalidations(gameDir: File, records: List<PakInvalidationRecord>) {
+        for (record in records) {
+            val archive = safeChild(gameDir, record.path)
+            require(archive.isFile) { "Game PAK is missing during invalidation recovery: ${record.path}" }
+            ReEngineModPakInvalidator.invalidateEntries(archive, record.entries)
+        }
+    }
+
+    private fun restorePakInvalidations(gameDir: File, records: List<PakInvalidationRecord>) {
+        for (record in records.asReversed()) {
+            val archive = safeChild(gameDir, record.path)
+            require(archive.isFile) { "Game PAK is missing during invalidation restore: ${record.path}" }
+            ReEngineModPakInvalidator.restore(archive, record.entries)
+        }
     }
 
     private fun requireNoLaterPatchOwner(gameDir: File, stateDir: File, modId: String, relative: String) {
