@@ -45,26 +45,25 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
-    fun detectsPakArchivesButNeverClaimsTheyAreInstallable() {
+    fun detectsPakArchivesAsInstallablePatches() {
         val archive = zip("pak_mods/example.pak")
         try {
             val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 2")
             assertEquals(ReEngineModInstallEngine.Method.PAK_ARCHIVE, result.method)
-            assertFalse(result.installableNow)
+            assertTrue(result.installableNow)
             assertTrue(result.detectedRequirements.any { it.contains("PAK") })
-            assertTrue(result.explanation.contains("No PAK files are modified"))
         } finally {
             archive.delete()
         }
     }
 
     @Test
-    fun detectsMixedPakAndNativePackagesWithoutPartialInstall() {
+    fun detectsMixedPakAndNativePackages() {
         val archive = zip("natives/x64/mod.bin", "example.pak")
         try {
             val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 2")
             assertEquals(ReEngineModInstallEngine.Method.MIXED_PAK_AND_LOOSE, result.method)
-            assertFalse(result.installableNow)
+            assertTrue(result.installableNow)
         } finally {
             archive.delete()
         }
@@ -76,8 +75,8 @@ class ReEngineModInstallAnalysisTest {
         try {
             val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 4")
             assertEquals(ReEngineModInstallEngine.Method.FRAMEWORK_OR_PATCHER, result.method)
-            assertFalse(result.installableNow)
-            assertTrue(result.detectedRequirements.contains("REFramework / FirstNatives loader"))
+            assertTrue(result.installableNow)
+            assertTrue(result.detectedRequirements.contains("REFramework (dinput8.dll) under Proton"))
             assertEquals("Resident Evil 4 profile", result.gameProfile)
         } finally {
             archive.delete()
