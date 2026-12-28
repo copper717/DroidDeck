@@ -98,4 +98,23 @@ class ReEngineModPakTest {
   }finally{pak.delete();source.delete()}
  }
 
+ @Test fun patchSlotAllocationContinuesPastSevenExistingArchives(){
+  val game=Files.createTempDirectory("game-slots").toFile()
+  val source=File.createTempFile("slot-source",".bin").apply{writeText("slot")}
+  val base=File(game,ReEngineModPak.BASE)
+  val mod=zip("extra.pak")
+  try{
+   ReEngineModPak.write(base,listOf("natives/x64/base.tex" to source))
+   for(slot in 1..7){
+    val existing=File(game,ReEngineModPak.patchName(slot))
+    ReEngineModPak.write(existing,listOf("natives/x64/slot$slot.tex" to source))
+   }
+   ReEngineModInstallEngine.install(mod,game,"after-seven")
+   assertTrue(File(game,ReEngineModPak.patchName(8)).isFile)
+   ReEngineModInstallEngine.uninstall(game,"after-seven")
+   assertFalse(File(game,ReEngineModPak.patchName(8)).exists())
+   for(slot in 1..7) assertTrue(File(game,ReEngineModPak.patchName(slot)).isFile)
+  }finally{mod.delete();source.delete();game.deleteRecursively()}
+ }
+
 }
