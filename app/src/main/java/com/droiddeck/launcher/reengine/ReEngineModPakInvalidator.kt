@@ -21,6 +21,11 @@ internal object ReEngineModPakInvalidator {
         val index: Int,
         val lowerHash: Int,
         val upperHash: Int,
+        val dataOffset: Long,
+        val storedSize: Long,
+        val unpackedSize: Long,
+        val attributes: Long,
+        val checksum: Long,
     )
 
     data class ArchiveInfo(
@@ -61,12 +66,16 @@ internal object ReEngineModPakInvalidator {
                 val dataOffset = item.getLong(8)
                 val storedSize = item.getLong(16)
                 val unpackedSize = item.getLong(24)
+                val attributes = item.getLong(32)
+                val checksum = item.getLong(40)
                 require(dataOffset >= tableEnd && storedSize >= 0L && unpackedSize >= 0L &&
                     dataOffset <= pak.length() && storedSize <= pak.length() - dataOffset) {
                     "PAK entry $index points outside the archive"
                 }
                 if (lower != 0 || upper != 0) {
-                    if ((lower to upper) in wanted) matches += Entry(index, lower, upper)
+                    if ((lower to upper) in wanted) {
+                        matches += Entry(index, lower, upper, dataOffset, storedSize, unpackedSize, attributes, checksum)
+                    }
                 }
             }
             return ArchiveInfo(major, minor, count, matches)
@@ -104,11 +113,18 @@ internal object ReEngineModPakInvalidator {
                 require(entry.index in 0 until count) { "PAK entry index is out of range" }
                 val offset = HEADER_SIZE + entry.index.toLong() * ENTRY_SIZE
                 pak.seek(offset)
-                val current = ByteArray(8)
+                val current = ByteArray(ENTRY_SIZE.toInt())
                 pak.readFully(current)
-                val hashes = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
-                val lower = hashes.getInt(0)
-                val upper = hashes.getInt(4)
+                val view = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
+                val lower = view.getInt(0)
+                val upper = view.getInt(4)
+                require(view.getLong(8) == entry.dataOffset &&
+                    view.getLong(16) == entry.storedSize &&
+                    view.getLong(24) == entry.unpackedSize &&
+                    view.getLong(32) == entry.attributes &&
+                    view.getLong(40) == entry.checksum) {
+                    "PAK entry ${entry.index} metadata changed; refusing to invalidate it"
+                }
                 if (lower == 0 && upper == 0) continue
                 require(lower == entry.lowerHash && upper == entry.upperHash) {
                     "PAK entry ${entry.index} changed during invalidation; refusing to overwrite it"
@@ -140,11 +156,18 @@ internal object ReEngineModPakInvalidator {
                 require(entry.index in 0 until count) { "Invalidated PAK entry index is out of range" }
                 val offset = HEADER_SIZE + entry.index.toLong() * ENTRY_SIZE
                 pak.seek(offset)
-                val current = ByteArray(8)
+                val current = ByteArray(ENTRY_SIZE.toInt())
                 pak.readFully(current)
-                val hashes = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
-                val lower = hashes.getInt(0)
-                val upper = hashes.getInt(4)
+                val view = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
+                val lower = view.getInt(0)
+                val upper = view.getInt(4)
+                require(view.getLong(8) == entry.dataOffset &&
+                    view.getLong(16) == entry.storedSize &&
+                    view.getLong(24) == entry.unpackedSize &&
+                    view.getLong(32) == entry.attributes &&
+                    view.getLong(40) == entry.checksum) {
+                    "PAK entry ${entry.index} metadata changed after invalidation; refusing to restore it"
+                }
                 if (lower == entry.lowerHash && upper == entry.upperHash) continue
                 require(lower == 0 && upper == 0) {
                     "PAK entry ${entry.index} changed after invalidation; refusing to overwrite it"
