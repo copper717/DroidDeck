@@ -38,4 +38,33 @@ class ReEngineModPakTest {
    assertFalse(File(game,ReEngineModPak.patchName(1)).exists());assertFalse(File(game,"dinput8.dll").exists());assertEquals("base",File(game,ReEngineModPak.BASE).readText())
   }finally{first.delete();second.delete();game.deleteRecursively()}
  }
+ @Test fun invalidatesAndRestoresMatchingOriginalPakEntries(){
+  val pak=File.createTempFile("original",".pak")
+  val source=File.createTempFile("resource",".bin").apply{writeText("original")}
+  try{
+   ReEngineModPak.write(pak,listOf("natives/x64/a.tex" to source,"natives/x64/b.tex" to source))
+   val before=pak.readBytes()
+   val matches=ReEngineModPakInvalidator.inspect(pak,listOf("natives/x64/a.tex"))
+   assertEquals(1,matches.entries.size)
+   val invalidated=ReEngineModPakInvalidator.invalidate(pak,listOf("natives/x64/a.tex"))
+   assertEquals(matches.entries,invalidated)
+   val after=pak.readBytes()
+   val offset=16+invalidated.single().index*48
+   assertEquals(0,java.nio.ByteBuffer.wrap(after).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(offset))
+   assertEquals(0,java.nio.ByteBuffer.wrap(after).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(offset+4))
+   ReEngineModPakInvalidator.restore(pak,invalidated)
+   assertTrue(before.contentEquals(pak.readBytes()))
+  }finally{pak.delete();source.delete()}
+ }
+ @Test fun invalidatorDoesNotChangeArchivesWhenNoPathMatches(){
+  val pak=File.createTempFile("original",".pak")
+  val source=File.createTempFile("resource",".bin").apply{writeText("original")}
+  try{
+   ReEngineModPak.write(pak,listOf("natives/x64/a.tex" to source))
+   val before=pak.readBytes()
+   assertTrue(ReEngineModPakInvalidator.invalidate(pak,listOf("natives/x64/missing.tex")).isEmpty())
+   assertTrue(before.contentEquals(pak.readBytes()))
+  }finally{pak.delete();source.delete()}
+ }
+
 }
