@@ -119,10 +119,12 @@ object GameEnvironment {
         require(scope.isNotEmpty() && validScope(scope))
         require(Regex("[A-Za-z0-9_.-]+").matches(dll))
         require(Regex("[A-Za-z,]+").matches(value))
-        val current = config.games[scope]?.get("WINEDLLOVERRIDES")
-            ?: config.shared["WINEDLLOVERRIDES"]
-            ?: ""
-        val entries = current.split(';').filter(String::isNotBlank).toMutableList()
+        val gameEntries = config.games[scope].orEmpty()
+        val hasGameValue = gameEntries.containsKey("WINEDLLOVERRIDES")
+        val current = if (hasGameValue) gameEntries["WINEDLLOVERRIDES"] else config.shared["WINEDLLOVERRIDES"]
+        // A null game value is an intentional tombstone: do not re-enable the shared override.
+        if (hasGameValue && current == null) return config
+        val entries = current.orEmpty().split(';').filter(String::isNotBlank).toMutableList()
         val existing = entries.firstOrNull { it.substringBefore('=') == dll }
         if (existing != null) return config
         entries += "$dll=$value"
