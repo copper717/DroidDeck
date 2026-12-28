@@ -133,31 +133,29 @@ internal object ReEngineModInstallEngine {
                 val target = safeChild(gameDir, relative)
                 require(!target.isDirectory) { "Mod target is a directory: $relative" }
                 val backup = safeChild(backupDir, relative)
-                var ownerBackupToDelete: File? = null
-                var owner = if (target.exists()) findOtherModOwner(stateDir, modId, relative, target) else null
+                val owner = if (target.exists()) findOtherModOwner(stateDir, modId, relative, target) else null
                 if (owner != null) {
+                    val ownerName = owner.title ?: owner.modId
                     require(owner.installedCopyMatches) {
-                        "The conflicting file for ${owner.title ?: owner.modId} has changed since installation ($relative). It was not deleted or replaced because its original contents cannot be verified."
+                        "The conflicting file for $ownerName has changed since installation ($relative). It was not deleted or replaced because its original contents cannot be verified."
                     }
                     require(!owner.hadOriginal || owner.backupFile?.isFile == true) {
-                        "The original game file backup for ${owner.title ?: owner.modId} is missing ($relative). No files were changed."
+                        "The original game file backup for $ownerName is missing ($relative). No files were changed."
                     }
                     val ownerManifest = owner.manifestFile
                     val manifestBefore = ownerManifest.readText()
                     val displacedCopy = File(stageDir, "ownership-rollback-${ownershipTransfers.size}.bin")
                     target.copyTo(displacedCopy, overwrite = true)
-                    // Return this path to its pre-mod state before transferring ownership.
+                    // Restore the game's original file, or remove a file that the previous mod created.
                     if (owner.hadOriginal) {
                         owner.backupFile!!.copyTo(target, overwrite = true)
-                        ownerBackupToDelete = owner.backupFile
                     } else {
                         require(target.delete()) { "Could not safely remove the previous mod's file ($relative)" }
                     }
                     ownershipTransfers += OwnershipTransfer(
-                        ownerManifest, manifestBefore, target, displacedCopy, ownerBackupToDelete
+                        ownerManifest, manifestBefore, target, displacedCopy, owner.backupFile
                     )
                     removeOwnedPathFromManifest(ownerManifest, relative)
-                    owner = null
                 }
                 val hadOriginal = target.exists()
                 if (hadOriginal) {
