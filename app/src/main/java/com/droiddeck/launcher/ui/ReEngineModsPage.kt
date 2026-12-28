@@ -437,7 +437,8 @@ internal fun ReEngineModsPage(
                             }
                         }
                     }
-                }            }
+                }
+            }
         }
     }
 }
