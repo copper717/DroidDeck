@@ -328,7 +328,7 @@ internal fun ReEngineModsPage(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Text(
-                "Mods are analyzed on import. Only installation methods verified by this build can be enabled. PAK and mixed mods remain blocked until a matching RE2 archive profile is available. A successful file install is not proof that the mod loads in-game.",
+                "Native mods use reversible entry invalidation in original KPKA v4 archives. Supplied PAKs are added after the highest existing patch slot. Unsupported archive formats are rejected. A successful install confirms file operations only; in-game loading still needs testing.",
                 modifier = Modifier.padding(14.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
