@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+/** Regression coverage for generated patch archives and transactional removal. */
 class ReEngineModPakTest {
  private fun zip(vararg names:String):File {val file=File.createTempFile("mod",".zip");ZipOutputStream(file.outputStream()).use{out->names.forEach{out.putNextEntry(ZipEntry(it));out.write("data".toByteArray());out.closeEntry()}};return file}
  @Test fun hashMatchesMurmur3(){assertEquals(0xb5032b8c.toInt(),ReEngineModPak.hash("natives/x64/a.tex"))}
