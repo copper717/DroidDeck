@@ -4,16 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.zip.ZipFile
-import java.security.MessageDigest
 
-/**
- * RE Engine mod installer. It identifies the mod's delivery method before touching
- * the game. The RE2R loose-file route is supported; PAK invalidation requires the
- * game-version-specific archive hash table and is intentionally never guessed.
- */
 internal object ReEngineModInstallEngine {
     enum class Method { NATIVE_LOOSE_FILES, PAK_ARCHIVE, MIXED_PAK_AND_LOOSE, FRAMEWORK_OR_PATCHER, UNKNOWN }
 
@@ -27,25 +22,25 @@ internal object ReEngineModInstallEngine {
     )
 
     fun analyze(archive: File, gameName: String? = null): Analysis {
-        val paths = ReEngineModArchive.inspect(archive).files
-        val normalized = normalizeModRoot(paths)
-        val lowerPaths = normalized.map { it.lowercase() }
-        val pakFiles = normalized.filter { it.substringAfterLast('/').endsWith(".pak", true) }
+        val paths = normalizeModRoot(ReEngineModArchive.inspect(archive).files)
+        require(paths.map { it.lowercase() }.distinct().size == paths.size) {
+            "Archive contains paths that collide after mod-folder normalization"
+        }
+        val lowerPaths = paths.map { it.lowercase() }
+        val pakFiles = paths.filter { it.substringAfterLast('/').endsWith(".pak", true) }
         val hasPak = pakFiles.isNotEmpty()
-        val hasNative = normalized.any { it.startsWith("natives/", true) }
-        val hasReFrameworkLayout = lowerPaths.any {
-            it.startsWith("reframework/") ||
-                it.startsWith("firstnatives/") || it.startsWith("pak_mods/")
+        val hasNative = paths.any { it.startsWith("natives/", true) }
+        val hasFrameworkLayout = lowerPaths.any {
+            it.startsWith("reframework/") || it.startsWith("firstnatives/") || it.startsWith("pak_mods/")
         }
         val hasFrameworkConfig = lowerPaths.any {
             it.substringAfterLast('/') in setOf("reframework.ini", "dinput8.ini")
         }
-        val hasWindowsLoader = normalized.any {
-            val ext = it.substringAfterLast('.', "").lowercase()
-            ext in setOf("dll", "exe", "asi", "bat", "cmd", "ps1")
+        val hasWindowsLoader = paths.any {
+            it.substringAfterLast('.', "").lowercase() in setOf("dll", "exe", "asi", "bat", "cmd", "ps1", "msi")
         }
         val requirements = buildList {
-            if (hasReFrameworkLayout || hasFrameworkConfig) add("REFramework / FirstNatives loader")
+            if (hasFrameworkLayout || hasFrameworkConfig) add("REFramework / FirstNatives loader")
             if (hasPak) add("PAK loading or archive invalidation")
             if (hasWindowsLoader) add("Windows executable or native loader")
         }.distinct()
@@ -56,185 +51,340 @@ internal object ReEngineModInstallEngine {
             else -> "Generic RE Engine"
         }
         return when {
-            hasWindowsLoader -> Analysis(
-                Method.FRAMEWORK_OR_PATCHER, normalized,
-                "Contains Windows loader/patcher files. Android cannot run these directly. Detected requirements: ${requirements.joinToString().ifBlank { "external loader" }}. No files were installed.",
-                false, requirements, profile
-            )
-            hasReFrameworkLayout || hasFrameworkConfig -> Analysis(
-                Method.FRAMEWORK_OR_PATCHER, normalized,
-                "REFramework-style mod layout detected. This package requires a compatible REFramework/FirstNatives loader in the selected game; the loader is not assumed to exist, so automatic installation is disabled.",
-                false, requirements, profile
-            )
-            hasPak && hasNative -> Analysis(
-                Method.MIXED_PAK_AND_LOOSE, normalized,
-                "Mixed package detected (${pakFiles.size} PAK file(s) plus loose files). PAK handling requires a verified game profile and loader; the engine will not partially install this archive.",
-                false, requirements, profile
-            )
-            hasPak -> Analysis(
-                Method.PAK_ARCHIVE, normalized,
-                "Detected ${pakFiles.size} PAK archive(s)${if (lowerPaths.any { it.startsWith("pak_mods/") }) " under pak_mods/" else ""}. PAK installation requires the correct game-version archive profile or a compatible loose-file loader. No PAK files are modified automatically.",
-                false, requirements, profile
-            )
-            hasNative -> Analysis(
-                Method.NATIVE_LOOSE_FILES, normalized,
-                "Native loose-file layout detected. Files can be copied with conflict checks and backups, but successful copying does not prove the game loads them.",
-                true, requirements, profile
-            )
-            else -> Analysis(
-                Method.UNKNOWN, normalized,
-                "No supported RE Engine layout was found. The original archive is preserved and no files will be installed automatically.",
-                false, requirements, profile
-            )
+            hasWindowsLoader -> Analysis(Method.FRAMEWORK_OR_PATCHER, paths,
+                "Contains Windows loader or patcher files. Android cannot run these directly. No files were installed.",
+                false, requirements, profile)
+            hasFrameworkLayout || hasFrameworkConfig -> Analysis(Method.FRAMEWORK_OR_PATCHER, paths,
+                "REFramework-style layout detected. A compatible loader must be verified before installation.",
+                false, requirements, profile)
+            hasPak && hasNative -> Analysis(Method.MIXED_PAK_AND_LOOSE, paths,
+                "Mixed PAK and loose-file package detected. PAK handling is not enabled for this game profile; partial installation is blocked.",
+                false, requirements, profile)
+            hasPak -> Analysis(Method.PAK_ARCHIVE, paths,
+                "PAK archive detected. Installation requires a verified game-version profile; No PAK files are modified.",
+                false, requirements, profile)
+            hasNative -> Analysis(Method.NATIVE_LOOSE_FILES, paths,
+                "Native loose-file layout detected. Files can be installed transactionally with backups and conflict checks. Copying does not prove in-game loading.",
+                true, requirements, profile)
+            else -> Analysis(Method.UNKNOWN, paths,
+                "No supported RE Engine layout was found. The original archive is preserved and nothing is installed.",
+                false, requirements, profile)
         }
     }
 
-    /** Installs supported loose-file mods and records exact files/backups for reversible uninstall. */
     fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null): Analysis {
         require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
         require(gameDir.isDirectory && gameDir.canWrite()) { "DroidDeck cannot write to this game's folder" }
+        recoverInstallTransaction(gameDir, modId)
+
         val analysis = analyze(archive)
         require(analysis.installableNow) { analysis.explanation }
         val targetFiles = analysis.files.filter { it.startsWith("natives/", true) }
         require(targetFiles.isNotEmpty()) { "No native files found after archive layout detection" }
 
-        val stateDir = File(gameDir, ".droiddeck-modmanager")
+        val stateDir = File(gameDir, STATE_DIRECTORY)
+        require(stateDir.exists() || stateDir.mkdirs()) { "Could not create mod-manager state directory" }
         val manifest = File(stateDir, "$modId.json")
         require(!manifest.exists()) { "This mod is already installed in the selected game" }
-        stateDir.mkdirs()
         val backupDir = File(stateDir, "backups/$modId")
         val stageDir = File(stateDir, "stage-$modId")
+        val journal = File(stateDir, "$modId.install-transaction.json")
+        require(!backupDir.exists()) { "An earlier backup for this mod needs recovery before reinstalling; no game files were changed." }
+        require(!journal.exists()) { "An unfinished installation transaction needs recovery before continuing." }
         deleteTree(stageDir)
-        stageDir.mkdirs()
-        val records = JSONArray()
-        val installed = ArrayList<File>()
-        data class OwnershipTransfer(
-            val ownerManifest: File,
-            val manifestBefore: String,
-            val target: File,
-            val displacedCopy: File,
-            val ownerBackup: File?,
-        )
-        val ownershipTransfers = ArrayList<OwnershipTransfer>()
+        require(stageDir.mkdirs()) { "Could not create a safe staging directory" }
 
+        val planned = JSONArray()
         try {
             ZipFile(archive).use { zip ->
-                for (relative in targetFiles) {
-                    val entry = zip.getEntry(relative) ?: zip.entries().asSequence()
-                        .firstOrNull { normalizeModRoot(listOf(it.name)).firstOrNull() == relative }
-                    require(entry != null && !entry.isDirectory) { "Archive entry missing: $relative" }
-                    val staged = safeChild(stageDir, relative)
-                    staged.parentFile?.mkdirs()
-                    zip.getInputStream(entry).use { input -> staged.outputStream().use(input::copyTo) }
+                for (archivePath in targetFiles) {
+                    val entry = findArchiveEntry(zip, archivePath)
+                        ?: throw IllegalArgumentException("Archive entry missing: $archivePath")
+                    require(!entry.isDirectory) { "Archive entry is not a file: $archivePath" }
+                    val staged = safeChild(stageDir, archivePath)
+                    require(staged.parentFile?.exists() == true || staged.parentFile?.mkdirs() == true) {
+                        "Could not create staging folder for $archivePath"
+                    }
+                    zip.getInputStream(entry).use { input ->
+                        FileOutputStream(staged).use { output ->
+                            input.copyTo(output)
+                            output.fd.sync()
+                        }
+                    }
                 }
             }
-            for (relative in targetFiles) {
-                val staged = safeChild(stageDir, relative)
-                val target = safeChild(gameDir, relative)
-                require(!target.isDirectory) { "Mod target is a directory: $relative" }
+
+            val resolved = targetFiles.map { archivePath ->
+                val target = resolveExistingCase(gameDir, archivePath)
+                val relative = gameDir.toPath().relativize(target.toPath()).toString().replace(File.separatorChar, '/')
+                val owner = findOtherModOwner(stateDir, modId, relative)
+                require(owner == null) {
+                    "This file is already owned by $owner ($relative). Disable that mod before installing this one."
+                }
+                require(!target.exists() || target.isFile) { "Mod target is not a regular file: $relative" }
+                Triple(archivePath, relative, target)
+            }
+
+            for ((archivePath, relative, target) in resolved) {
+                val staged = safeChild(stageDir, archivePath)
+                val hadOriginal = target.isFile
                 val backup = safeChild(backupDir, relative)
-                val owner = if (target.exists()) findOtherModOwner(stateDir, modId, relative, target) else null
-                if (owner != null) {
-                    val ownerName = owner.title ?: owner.modId
-                    require(owner.installedCopyMatches) {
-                        "The conflicting file for $ownerName has changed since installation ($relative). It was not deleted or replaced because its original contents cannot be verified."
-                    }
-                    require(!owner.hadOriginal || owner.backupFile?.isFile == true) {
-                        "The original game file backup for $ownerName is missing ($relative). No files were changed."
-                    }
-                    val ownerManifest = owner.manifestFile
-                    val manifestBefore = ownerManifest.readText()
-                    val displacedCopy = File(stageDir, "ownership-rollback-${ownershipTransfers.size}.bin")
-                    target.copyTo(displacedCopy, overwrite = true)
-                    // Restore the game's original file, or remove a file that the previous mod created.
-                    if (owner.hadOriginal) {
-                        owner.backupFile!!.copyTo(target, overwrite = true)
-                    } else {
-                        require(target.delete()) { "Could not safely remove the previous mod's file ($relative)" }
-                    }
-                    ownershipTransfers += OwnershipTransfer(
-                        ownerManifest, manifestBefore, target, displacedCopy, owner.backupFile
-                    )
-                    removeOwnedPathFromManifest(ownerManifest, relative)
-                }
-                val hadOriginal = target.exists()
                 if (hadOriginal) {
-                    backup.parentFile?.mkdirs()
+                    require(backup.parentFile?.exists() == true || backup.parentFile?.mkdirs() == true) {
+                        "Could not create backup folder for $relative"
+                    }
                     target.copyTo(backup, overwrite = false)
+                    FileOutputStream(backup, true).use { it.fd.sync() }
                 }
-                records.put(
-                    JSONObject()
-                        .put("path", relative)
-                        .put("hadOriginal", hadOriginal)
-                        .put("installedSha256", sha256(staged))
-                )
-                target.parentFile?.mkdirs()
-                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                installed += target
+                planned.put(JSONObject()
+                    .put("path", relative)
+                    .put("archivePath", archivePath)
+                    .put("hadOriginal", hadOriginal)
+                    .put("installedSha256", sha256(staged)))
             }
-            val tempManifest = File(stateDir, "$modId.json.part")
-            tempManifest.writeText(
-                JSONObject()
-                    .put("modId", modId)
-                    .put("title", modTitle ?: JSONObject.NULL)
-                    .put("files", records)
-                    .toString()
-            )
-            Files.move(tempManifest.toPath(), manifest.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            ownershipTransfers.forEach { transfer -> transfer.ownerBackup?.delete() }
-            deleteTree(stageDir)
+
+            writeAtomic(journal, JSONObject()
+                .put("version", 1)
+                .put("modId", modId)
+                .put("files", planned)
+                .toString())
+
+            for (index in 0 until planned.length()) {
+                val record = planned.getJSONObject(index)
+                val target = safeChild(gameDir, record.getString("path"))
+                val staged = safeChild(stageDir, record.getString("archivePath"))
+                require(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
+                    "Could not create game folder for ${record.getString("path")}"
+                }
+                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+
+            writeAtomic(manifest, JSONObject()
+                .put("modId", modId)
+                .put("title", modTitle ?: JSONObject.NULL)
+                .put("files", planned)
+                .toString())
+            runCatching { journal.delete() }
+            runCatching { deleteTree(stageDir) }
+            if ((0 until planned.length()).none { planned.getJSONObject(it).optBoolean("hadOriginal") }) {
+                runCatching { deleteTree(backupDir) }
+            }
             return analysis
         } catch (error: Exception) {
-            installed.forEach { it.delete() }
-            restoreFromRecords(gameDir, backupDir, records)
-            ownershipTransfers.asReversed().forEach { transfer ->
-                runCatching {
-                    transfer.target.parentFile?.mkdirs()
-                    transfer.displacedCopy.copyTo(transfer.target, overwrite = true)
-                    transfer.ownerManifest.writeText(transfer.manifestBefore)
-                }
+            if (manifest.isFile) {
+                runCatching { journal.delete() }
+                runCatching { deleteTree(stageDir) }
+                return analysis
             }
-            deleteTree(stageDir)
+            if (journal.isFile) {
+                try {
+                    rollbackInstall(gameDir, backupDir, stageDir, journal)
+                } catch (rollbackError: Exception) {
+                    error.addSuppressed(rollbackError)
+                }
+            } else {
+                runCatching { deleteTree(stageDir) }
+                runCatching { deleteTree(backupDir) }
+            }
             throw error
         }
     }
 
     fun uninstall(gameDir: File, modId: String) {
-        val stateDir = File(gameDir, ".droiddeck-modmanager")
+        require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
+        recoverInstallTransaction(gameDir, modId)
+        val stateDir = File(gameDir, STATE_DIRECTORY)
         val manifest = File(stateDir, "$modId.json")
         require(manifest.isFile) { "This mod is not installed in the selected game" }
         val root = JSONObject(manifest.readText())
-        val records = root.optJSONArray("files") ?: JSONArray()
+        val records = root.optJSONArray("files")
+            ?: throw IllegalStateException("The installation record is damaged; no files were changed.")
         val backupDir = File(stateDir, "backups/$modId")
-        // Preflight every target before changing anything, so an external game update
-        // cannot cause a half-uninstalled mod or have its files overwritten.
+
         for (i in 0 until records.length()) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
             val target = safeChild(gameDir, relative)
             require(target.isFile && sha256(target) == record.optString("installedSha256")) {
-                "Installed file changed since this mod was enabled ($relative). Restore or inspect it manually; no files were removed."
+                "Installed file changed since this mod was enabled ($relative). No files were removed."
             }
             if (record.optBoolean("hadOriginal")) {
                 require(safeChild(backupDir, relative).isFile) {
-                    "Original backup missing for $relative; refusing destructive uninstall"
+                    "Original backup missing for $relative; refusing destructive uninstall."
                 }
             }
         }
+
+        for (i in records.length() - 1 downTo 0) {
+            val record = records.getJSONObject(i)
+            val target = safeChild(gameDir, record.getString("path"))
+            if (record.optBoolean("hadOriginal")) {
+                safeChild(backupDir, record.getString("path")).copyTo(target, overwrite = true)
+            } else {
+                require(target.delete()) { "Could not remove installed file ${record.getString("path")}" }
+            }
+        }
+        require(manifest.delete()) { "Files were restored, but the installation record could not be removed. Keep the backup folder." }
+        deleteTree(backupDir)
+    }
+
+    private fun recoverInstallTransaction(gameDir: File, modId: String) {
+        val stateDir = File(gameDir, STATE_DIRECTORY)
+        val manifest = File(stateDir, "$modId.json")
+        val backupDir = File(stateDir, "backups/$modId")
+        val stageDir = File(stateDir, "stage-$modId")
+        val journal = File(stateDir, "$modId.install-transaction.json")
+        if (!journal.isFile) {
+            if (manifest.isFile) {
+                deleteTree(stageDir)
+                return
+            }
+            if (stageDir.exists() && backupDir.exists()) {
+                deleteTree(stageDir)
+                deleteTree(backupDir)
+                return
+            }
+            require(!backupDir.exists()) {
+                "A backup folder exists without a transaction record. It was preserved; inspect it before retrying."
+            }
+            deleteTree(stageDir)
+            return
+        }
+        if (manifest.isFile) {
+            require(journal.delete()) { "Could not finalize the completed installation transaction." }
+            deleteTree(stageDir)
+            return
+        }
+        rollbackInstall(gameDir, backupDir, stageDir, journal)
+    }
+
+    private fun rollbackInstall(gameDir: File, backupDir: File, stageDir: File, journal: File) {
+        val root = JSONObject(journal.readText())
+        val records = root.optJSONArray("files")
+            ?: throw IllegalStateException("Installation recovery record is damaged; backups were preserved.")
         for (i in records.length() - 1 downTo 0) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
             val target = safeChild(gameDir, relative)
-            if (record.optBoolean("hadOriginal")) {
-                val backup = safeChild(backupDir, relative)
-                backup.copyTo(target, overwrite = true)
-                backup.delete()
+            val expectedHash = record.getString("installedSha256")
+            val backup = safeChild(backupDir, relative)
+            if (target.isFile && sha256(target) == expectedHash) {
+                if (record.optBoolean("hadOriginal")) {
+                    require(backup.isFile) { "Cannot recover original file; backup missing for $relative" }
+                    backup.copyTo(target, overwrite = true)
+                } else {
+                    require(target.delete()) { "Could not roll back installed file $relative" }
+                }
+            } else if (record.optBoolean("hadOriginal")) {
+                if (!target.exists()) {
+                    require(backup.isFile) { "Cannot recover missing original file; backup missing for $relative" }
+                    target.parentFile?.mkdirs()
+                    backup.copyTo(target, overwrite = true)
+                } else {
+                    require(backup.isFile && sha256(target) == sha256(backup)) {
+                        "File changed during interrupted installation ($relative); recovery stopped without overwriting it."
+                    }
+                }
             } else {
-                target.delete()
+                require(!target.exists()) {
+                    "File changed during interrupted installation ($relative); recovery stopped without overwriting it."
+                }
             }
         }
-        manifest.delete()
+        require(journal.delete()) { "Could not clear the recovered installation journal." }
+        deleteTree(stageDir)
         deleteTree(backupDir)
+    }
+
+    private fun findOtherModOwner(stateDir: File, modId: String, relative: String): String? {
+        val wanted = relative.lowercase()
+        for (manifest in stateDir.listFiles().orEmpty().filter {
+            it.isFile && it.extension.equals("json", true) &&
+                !it.name.endsWith(".install-transaction.json", true) &&
+                it.nameWithoutExtension != modId
+        }) {
+            val root = try {
+                JSONObject(manifest.readText())
+            } catch (error: Exception) {
+                throw IllegalStateException("An installed-mod record is damaged (${manifest.name}); no files were changed.", error)
+            }
+            val records = root.optJSONArray("files")
+                ?: throw IllegalStateException("An installed-mod record is incomplete (${manifest.name}); no files were changed.")
+            for (i in 0 until records.length()) {
+                val record = records.optJSONObject(i)
+                    ?: throw IllegalStateException("An installed-mod record is damaged (${manifest.name}); no files were changed.")
+                val path = ReEngineModArchive.normalizeEntryPath(record.optString("path"))
+                    ?: throw IllegalStateException("An installed-mod record contains an unsafe path (${manifest.name}).")
+                if (path.lowercase() == wanted) return root.optString("title").takeIf { it.isNotBlank() && it != "null" }
+                    ?: root.optString("modId", manifest.nameWithoutExtension)
+            }
+        }
+        return null
+    }
+
+    private fun findArchiveEntry(zip: ZipFile, wanted: String) =
+        zip.entries().asSequence().firstOrNull { entry ->
+            if (entry.isDirectory) false else {
+                val normalized = ReEngineModArchive.normalizeEntryPath(entry.name) ?: return@firstOrNull false
+                normalizeModRoot(listOf(normalized)).firstOrNull()?.equals(wanted, true) == true
+            }
+        }
+
+    private fun resolveExistingCase(root: File, relative: String): File {
+        var current = root
+        for (segment in relative.split('/')) {
+            if (current.exists()) {
+                require(current.isDirectory) { "A parent path is not a directory for $relative" }
+                val matches = current.listFiles().orEmpty().filter { it.name.equals(segment, true) }
+                require(matches.size <= 1) { "Multiple case-insensitive matches exist for $relative; resolve the duplicate names before installing." }
+                current = matches.singleOrNull() ?: File(current, segment)
+            } else {
+                current = File(current, segment)
+            }
+        }
+        val canonicalRoot = root.canonicalFile
+        require(current.canonicalFile.toPath().startsWith(canonicalRoot.toPath())) { "Mod path escapes the game folder" }
+        return current
+    }
+
+    private fun normalizeModRoot(paths: List<String>): List<String> {
+        fun hasKnownLayout(items: List<String>) = items.any {
+            it.startsWith("natives/", true) || it.startsWith("reframework/", true) ||
+                it.startsWith("firstnatives/", true) || it.startsWith("pak_mods/", true)
+        }
+        val repeatedNativeRoot = paths.map {
+            if (it.startsWith("natives/natives/", true)) it.substringAfter("natives/", "") else it
+        }
+        if (repeatedNativeRoot != paths && hasKnownLayout(repeatedNativeRoot)) return repeatedNativeRoot
+        if (hasKnownLayout(paths)) return paths
+        val roots = paths.map { it.substringBefore('/') }.distinctBy { it.lowercase() }
+        for (root in roots) {
+            val prefix = root + "/"
+            val stripped = paths.map { path ->
+                if (path.startsWith(prefix, true)) path.substring(prefix.length) else path
+            }
+            if (hasKnownLayout(stripped)) return stripped
+        }
+        return paths
+    }
+
+    private fun safeChild(root: File, relative: String): File {
+        val normalized = ReEngineModArchive.normalizeEntryPath(relative)
+            ?: throw IllegalArgumentException("Unsafe mod path: $relative")
+        val child = File(root, normalized)
+        val rootPath = root.canonicalPath + File.separator
+        require(child.canonicalPath.startsWith(rootPath)) { "Mod path escapes the selected folder" }
+        return child
+    }
+
+    private fun writeAtomic(file: File, content: String) {
+        file.parentFile?.let { require(it.exists() || it.mkdirs()) { "Could not create metadata directory" } }
+        val partial = File(file.path + ".part")
+        FileOutputStream(partial).use { stream ->
+            stream.write(content.toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+        }
+        Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     private fun sha256(file: File): String {
@@ -250,107 +400,10 @@ internal object ReEngineModInstallEngine {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private data class ModFileOwner(
-        val modId: String,
-        val title: String?,
-        val installedCopyMatches: Boolean,
-        val hadOriginal: Boolean,
-        val backupFile: File?,
-        val manifestFile: File,
-    )
-
-    private fun findOtherModOwner(
-        stateDir: File,
-        modId: String,
-        relative: String,
-        currentTarget: File,
-    ): ModFileOwner? {
-        return stateDir.listFiles().orEmpty()
-            .filter { it.isFile && it.extension.equals("json", ignoreCase = true) && it.nameWithoutExtension != modId }
-            .firstNotNullOfOrNull { manifest ->
-                runCatching {
-                    val root = JSONObject(manifest.readText())
-                    val files = root.optJSONArray("files") ?: JSONArray()
-                    val record = (0 until files.length())
-                        .map { files.getJSONObject(it) }
-                        .firstOrNull { it.optString("path") == relative }
-                        ?: return@runCatching null
-                    val recordedHash = record.optString("installedSha256")
-                    val hadOriginal = record.optBoolean("hadOriginal")
-                    val backupFile = if (hadOriginal) {
-                        File(stateDir, "backups/${manifest.nameWithoutExtension}/$relative")
-                    } else null
-                    ModFileOwner(
-                        modId = root.optString("modId", manifest.nameWithoutExtension),
-                        title = root.optString("title").takeIf { it.isNotBlank() && it != "null" },
-                        installedCopyMatches = recordedHash.isNotBlank() &&
-                            currentTarget.isFile && sha256(currentTarget) == recordedHash,
-                        hadOriginal = hadOriginal,
-                        backupFile = backupFile,
-                        manifestFile = manifest,
-                    )
-                }.getOrNull()
-            }
-    }
-
-    private fun removeOwnedPathFromManifest(manifest: File, relative: String) {
-        val root = JSONObject(manifest.readText())
-        val files = root.optJSONArray("files") ?: JSONArray()
-        val retained = JSONArray()
-        for (index in 0 until files.length()) {
-            val record = files.getJSONObject(index)
-            if (record.optString("path") != relative) retained.put(record)
-        }
-        root.put("files", retained)
-        val partial = File(manifest.parentFile, manifest.name + ".part")
-        partial.writeText(root.toString())
-        Files.move(
-            partial.toPath(), manifest.toPath(),
-            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
-        )
-    }
-
-    private fun restoreFromRecords(gameDir: File, backupDir: File, records: JSONArray) {
-        for (i in records.length() - 1 downTo 0) {
-            runCatching {
-                val record = records.getJSONObject(i)
-                val target = safeChild(gameDir, record.getString("path"))
-                if (record.optBoolean("hadOriginal")) {
-                    safeChild(backupDir, record.getString("path")).copyTo(target, overwrite = true)
-                } else target.delete()
-            }
-        }
-    }
-
-    /** Removes one common archive wrapper folder while preserving the native root. */
-    private fun normalizeModRoot(paths: List<String>): List<String> {
-        fun hasKnownLayout(items: List<String>): Boolean = items.any { path ->
-            path.startsWith("natives/", true) ||
-                path.startsWith("reframework/", true) ||
-                path.startsWith("firstnatives/", true) ||
-                path.startsWith("pak_mods/", true)
-        }
-        if (hasKnownLayout(paths)) return paths
-        val roots = paths.map { it.substringBefore('/') }.distinct()
-        if (roots.size == 1) {
-            val prefix = roots.single() + "/"
-            val stripped = paths.map { it.removePrefix(prefix) }
-            if (hasKnownLayout(stripped)) return stripped
-        }
-        return paths
-    }
-
-    private fun safeChild(root: File, relative: String): File {
-        val normalized = ReEngineModArchive.normalizeEntryPath(relative)
-            ?: throw IllegalArgumentException("Unsafe mod path: $relative")
-        val child = File(root, normalized)
-        val rootPath = root.canonicalPath + File.separator
-        require(child.canonicalPath.startsWith(rootPath)) { "Mod path escapes the game folder" }
-        return child
-    }
-
     private fun deleteTree(file: File) {
         if (!file.exists()) return
-        file.walkBottomUp().forEach { it.delete() }
+        file.walkBottomUp().forEach { require(!it.exists() || it.delete()) { "Could not remove temporary mod-manager data: $it" } }
     }
+
+    private const val STATE_DIRECTORY = ".droiddeck-modmanager"
 }

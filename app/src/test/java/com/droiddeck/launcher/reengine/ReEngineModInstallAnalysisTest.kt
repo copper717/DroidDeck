@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
@@ -92,7 +95,7 @@ class ReEngineModInstallAnalysisTest {
                 ReEngineModInstallEngine.install(archive, gameDir, "second-mod", "Second Mod")
             }
             assertTrue(error.message.orEmpty().contains("First Mod"))
-            assertTrue(error.message.orEmpty().contains("installed copy is still present"))
+            assertTrue(error.message.orEmpty().contains("already owned by First Mod"))
             assertTrue(error.message.orEmpty().contains("natives/x64/objectroot/scene/system/_masters.scn.19"))
         } finally {
             archive.delete()
@@ -101,19 +104,22 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
-    fun overlappingModTransfersFileAndPreservesEmptyOriginalState() {
+    fun overlappingModIsRejectedWithoutChangingFirstOwnersFiles() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
         val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
         try {
             ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
-            ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            }
+            assertTrue(error.message.orEmpty().contains("First Mod"))
             assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
-            ReEngineModInstallEngine.uninstall(gameDir, "second-mod")
-            assertFalse(target.exists())
-            // The first mod's transferred file record is empty, so it can still be cleanly disabled.
+            assertTrue(File(gameDir, ".droiddeck-modmanager/first-mod.json").isFile)
+            assertFalse(File(gameDir, ".droiddeck-modmanager/second-mod.json").exists())
             ReEngineModInstallEngine.uninstall(gameDir, "first-mod")
+            assertFalse(target.exists())
         } finally {
             firstArchive.delete()
             secondArchive.delete()
@@ -122,7 +128,7 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
-    fun overlappingModTransferRestoresAndRebacksUpOriginalGameFile() {
+    fun overlappingModConflictPreservesOriginalGameFile() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
@@ -131,10 +137,11 @@ class ReEngineModInstallAnalysisTest {
         target.writeText("original game file")
         try {
             ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
-            ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            }
+            assertTrue(error.message.orEmpty().contains("First Mod"))
             assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
-            ReEngineModInstallEngine.uninstall(gameDir, "second-mod")
-            assertEquals("original game file", target.readText())
             ReEngineModInstallEngine.uninstall(gameDir, "first-mod")
             assertEquals("original game file", target.readText())
         } finally {
@@ -145,7 +152,7 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
-    fun overlappingModDoesNotDeleteFileChangedOutsideItsOwnerManifest() {
+    fun overlappingModDoesNotOverwriteFileChangedOutsideItsOwnerManifest() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
@@ -156,12 +163,109 @@ class ReEngineModInstallAnalysisTest {
             val error = assertThrows(IllegalArgumentException::class.java) {
                 ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
             }
-            assertTrue(error.message.orEmpty().contains("changed since installation"))
+            assertTrue(error.message.orEmpty().contains("First Mod"))
             assertEquals("external change", target.readText())
             assertTrue(File(gameDir, ".droiddeck-modmanager/first-mod.json").isFile)
         } finally {
             firstArchive.delete()
             secondArchive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun normalizesRepeatedNativeRoot() {
+        val archive = zip("natives/natives/x64/mod.bin")
+        try {
+            val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 2")
+            assertEquals(listOf("natives/x64/mod.bin"), result.files)
+            assertTrue(result.installableNow)
+        } finally {
+            archive.delete()
+        }
+    }
+
+    @Test
+    fun detectsNativeModWhenReadmeSharesWrapperFolder() {
+        val archive = zip("ModFolder/natives/x64/mod.bin", "ModFolder/readme.txt", "extra.txt")
+        try {
+            val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 2")
+            assertEquals(ReEngineModInstallEngine.Method.NATIVE_LOOSE_FILES, result.method)
+            assertTrue(result.files.contains("natives/x64/mod.bin"))
+            assertTrue(result.installableNow)
+        } finally {
+            archive.delete()
+        }
+    }
+
+    @Test
+    fun normalizesRepeatedNativeRootWhenReadmeIsPresent() {
+        val archive = zip("natives/natives/x64/mod.bin", "readme.txt")
+        try {
+            val result = ReEngineModInstallEngine.analyze(archive, "Resident Evil 2")
+            assertTrue(result.files.contains("natives/x64/mod.bin"))
+            assertTrue(result.installableNow)
+        } finally {
+            archive.delete()
+        }
+    }
+
+    @Test
+    fun installsIntoExistingPathUsingItsActualCase() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "Natives/X64/Mod.bin")
+        target.parentFile?.mkdirs()
+        target.writeText("original")
+        try {
+            ReEngineModInstallEngine.install(archive, gameDir, "case-mod")
+            assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
+            assertFalse(File(gameDir, "natives/x64/mod.bin").exists())
+            ReEngineModInstallEngine.uninstall(gameDir, "case-mod")
+            assertEquals("original", target.readText())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recoversInterruptedInstallAndAllowsRetry() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val stateDir = File(gameDir, ".droiddeck-modmanager")
+        val target = File(gameDir, "natives/x64/mod.bin")
+        val backup = File(stateDir, "backups/retry-mod/natives/x64/mod.bin")
+        val journal = File(stateDir, "retry-mod.install-transaction.json")
+        val stage = File(stateDir, "stage-retry-mod")
+        try {
+            target.parentFile?.mkdirs()
+            target.writeBytes(byteArrayOf(1, 2, 3))
+            backup.parentFile?.mkdirs()
+            backup.writeText("original")
+            stage.mkdirs()
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(byteArrayOf(1, 2, 3))
+                .joinToString("") { "%02x".format(it) }
+            val records = JSONArray().put(
+                JSONObject()
+                    .put("path", "natives/x64/mod.bin")
+                    .put("archivePath", "natives/x64/mod.bin")
+                    .put("hadOriginal", true)
+                    .put("installedSha256", digest)
+            )
+            stateDir.mkdirs()
+            journal.writeText(
+                JSONObject().put("version", 1).put("modId", "retry-mod").put("files", records).toString()
+            )
+
+            ReEngineModInstallEngine.install(archive, gameDir, "retry-mod")
+            assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
+            assertTrue(File(stateDir, "retry-mod.json").isFile)
+            ReEngineModInstallEngine.uninstall(gameDir, "retry-mod")
+            assertEquals("original", target.readText())
+        } finally {
+            archive.delete()
             gameDir.deleteRecursively()
         }
     }
