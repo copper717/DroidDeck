@@ -49,6 +49,8 @@ import com.droiddeck.launcher.reengine.ReEngineModCatalog
 import com.droiddeck.launcher.reengine.ReEngineModEntry
 import com.droiddeck.launcher.reengine.ReEngineModImporter
 import com.droiddeck.launcher.reengine.ReEngineModInstallEngine
+import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.reengine.ReEngineModStorage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -169,12 +171,14 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                     runCatching {
                         val game = activeGame ?: error("Select an installed game first.")
                         val gameCatalog = catalog ?: error("Select an installed game first.")
+                        check(!SessionState.running) { "Close the running game first." }
                         val archive = ReEngineModStorage.archiveFile(context, game.key, mod.id)
                         if (enabled) {
                             require(archive.isFile) { "Mod archive is missing from DroidDeck storage. Re-import this ZIP to repair it." }
                             val analysis = ReEngineModInstallEngine.install(
                                 archive, game.folder, mod.id, mod.title, game.name,
                             )
+                            if (analysis.files.any { it.equals("dinput8.dll", true) }) GameEnvironmentStore.setDefault(context, game.profileKey, "WINEDLLOVERRIDES", "dinput8=n,b")
                             gameCatalog.put(mod.copy(
                                 installationMethod = analysis.method.name,
                                 installationExplanation = "${analysis.gameProfile}: ${analysis.explanation}",
