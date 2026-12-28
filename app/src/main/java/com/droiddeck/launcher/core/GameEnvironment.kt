@@ -111,6 +111,24 @@ object GameEnvironment {
     fun withKnownGames(config: Config): Config =
         config.copy(games = config.games + knownGames.mapValues { (scope, known) -> known + config.games[scope].orEmpty() })
 
+    /**
+     * Add a Wine DLL override without discarding unrelated entries already configured
+     * for this game. An explicit override for the same DLL always wins.
+     */
+    fun withDllOverride(config: Config, scope: String, dll: String, value: String): Config {
+        require(scope.isNotEmpty() && validScope(scope))
+        require(Regex("[A-Za-z0-9_.-]+").matches(dll))
+        require(Regex("[A-Za-z,]+").matches(value))
+        val current = config.games[scope]?.get("WINEDLLOVERRIDES")
+            ?: config.shared["WINEDLLOVERRIDES"]
+            ?: ""
+        val entries = current.split(';').filter(String::isNotBlank).toMutableList()
+        val existing = entries.firstOrNull { it.substringBefore('=') == dll }
+        if (existing != null) return config
+        entries += "$dll=$value"
+        return withScopeValue(config, scope, "WINEDLLOVERRIDES", entries.joinToString(";"))
+    }
+
     fun hasOverride(config: Config, scope: String, name: String): Boolean =
         scope.isNotEmpty() && config.entries(scope).containsKey(name)
 
