@@ -271,6 +271,45 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun recoversInterruptedUninstallAndAllowsRetry() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val stateDir = File(gameDir, ".droiddeck-modmanager")
+        val target = File(gameDir, "natives/x64/mod.bin")
+        val stage = File(stateDir, "uninstall-stage-test-mod/natives/x64/mod.bin")
+        val journal = File(stateDir, "test-mod.uninstall-transaction.json")
+        fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        try {
+            target.parentFile?.mkdirs()
+            target.writeText("original")
+            ReEngineModInstallEngine.install(archive, gameDir, "test-mod")
+            val installedBytes = target.readBytes()
+            stage.parentFile?.mkdirs()
+            stage.writeBytes(installedBytes)
+            target.writeText("original")
+            val records = JSONArray().put(
+                JSONObject()
+                    .put("path", "natives/x64/mod.bin")
+                    .put("hadOriginal", true)
+                    .put("installedSha256", hash(installedBytes))
+                    .put("backupSha256", hash("original".toByteArray()))
+            )
+            journal.writeText(
+                JSONObject().put("version", 1).put("modId", "test-mod").put("files", records).toString()
+            )
+
+            ReEngineModInstallEngine.uninstall(gameDir, "test-mod")
+            assertEquals("original", target.readText())
+            assertFalse(File(stateDir, "test-mod.json").exists())
+            assertFalse(journal.exists())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
         val archive = zip("natives/x64/mod.bin")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()

@@ -75,7 +75,7 @@ internal object ReEngineModInstallEngine {
     fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null): Analysis {
         require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
         require(gameDir.isDirectory && gameDir.canWrite()) { "DroidDeck cannot write to this game's folder" }
-        recoverInstallTransaction(gameDir, modId)
+        recoverTransactions(gameDir, modId)
 
         val analysis = analyze(archive)
         require(analysis.installableNow) { analysis.explanation }
@@ -93,6 +93,7 @@ internal object ReEngineModInstallEngine {
         require(!journal.exists()) { "An unfinished installation transaction needs recovery before continuing." }
         deleteTree(stageDir)
         require(stageDir.mkdirs()) { "Could not create a safe staging directory" }
+        File(stageDir, ".install-staging").writeText("1")
 
         val planned = JSONArray()
         try {
@@ -156,7 +157,7 @@ internal object ReEngineModInstallEngine {
                 require(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
                     "Could not create game folder for ${record.getString("path")}"
                 }
-                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             }
 
             writeAtomic(manifest, JSONObject()
@@ -192,40 +193,137 @@ internal object ReEngineModInstallEngine {
 
     fun uninstall(gameDir: File, modId: String) {
         require(modId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid mod ID" }
-        recoverInstallTransaction(gameDir, modId)
+        recoverTransactions(gameDir, modId)
         val stateDir = File(gameDir, STATE_DIRECTORY)
         val manifest = File(stateDir, "$modId.json")
         require(manifest.isFile) { "This mod is not installed in the selected game" }
-        val root = JSONObject(manifest.readText())
-        val records = root.optJSONArray("files")
+        val records = JSONObject(manifest.readText()).optJSONArray("files")
             ?: throw IllegalStateException("The installation record is damaged; no files were changed.")
         val backupDir = File(stateDir, "backups/$modId")
+        val stageDir = File(stateDir, "uninstall-stage-$modId")
+        val journal = File(stateDir, "$modId.uninstall-transaction.json")
+        require(!journal.exists()) { "An unfinished uninstall transaction needs recovery before continuing." }
+        deleteTree(stageDir)
+        require(stageDir.mkdirs()) { "Could not create an uninstall staging directory" }
 
-        for (i in 0 until records.length()) {
+        val planned = JSONArray()
+        try {
+            for (i in 0 until records.length()) {
+                val record = records.getJSONObject(i)
+                val relative = record.getString("path")
+                val target = safeChild(gameDir, relative)
+                val installedHash = record.optString("installedSha256")
+                require(target.isFile && sha256(target) == installedHash) {
+                    "Installed file changed since this mod was enabled ($relative). No files were removed."
+                }
+                val hadOriginal = record.optBoolean("hadOriginal")
+                val backup = safeChild(backupDir, relative)
+                if (hadOriginal) require(backup.isFile) {
+                    "Original backup missing for $relative; refusing destructive uninstall."
+                }
+                val staged = safeChild(stageDir, relative)
+                require(staged.parentFile?.exists() == true || staged.parentFile?.mkdirs() == true) {
+                    "Could not stage installed file $relative"
+                }
+                target.copyTo(staged, overwrite = false)
+                FileOutputStream(staged, true).use { it.fd.sync() }
+                planned.put(JSONObject()
+                    .put("path", relative)
+                    .put("hadOriginal", hadOriginal)
+                    .put("installedSha256", installedHash)
+                    .put("backupSha256", if (hadOriginal) sha256(backup) else JSONObject.NULL))
+            }
+
+            writeAtomic(journal, JSONObject()
+                .put("version", 1)
+                .put("modId", modId)
+                .put("files", planned)
+                .toString())
+
+            for (i in planned.length() - 1 downTo 0) {
+                val record = planned.getJSONObject(i)
+                val target = safeChild(gameDir, record.getString("path"))
+                if (record.optBoolean("hadOriginal")) {
+                    copyAtomic(safeChild(backupDir, record.getString("path")), target)
+                } else {
+                    require(target.delete()) { "Could not remove installed file ${record.getString("path")}" }
+                }
+            }
+            require(manifest.delete()) {
+                "Files were restored, but the installation record could not be removed. Recovery data was preserved."
+            }
+            deleteTree(stageDir)
+            deleteTree(backupDir)
+            require(journal.delete()) { "Could not finalize the completed uninstall transaction." }
+        } catch (error: Exception) {
+            if (!manifest.exists()) {
+                runCatching { deleteTree(stageDir) }
+                runCatching { deleteTree(backupDir) }
+                runCatching { journal.delete() }
+                return
+            }
+            if (journal.isFile) {
+                try {
+                    rollbackUninstall(gameDir, stageDir, journal)
+                } catch (rollbackError: Exception) {
+                    error.addSuppressed(rollbackError)
+                }
+            } else {
+                runCatching { deleteTree(stageDir) }
+            }
+            throw error
+        }
+    }
+
+    private fun recoverTransactions(gameDir: File, modId: String) {
+        recoverUninstallTransaction(gameDir, modId)
+        recoverInstallTransaction(gameDir, modId)
+    }
+
+    private fun recoverUninstallTransaction(gameDir: File, modId: String) {
+        val stateDir = File(gameDir, STATE_DIRECTORY)
+        val manifest = File(stateDir, "$modId.json")
+        val backupDir = File(stateDir, "backups/$modId")
+        val stageDir = File(stateDir, "uninstall-stage-$modId")
+        val journal = File(stateDir, "$modId.uninstall-transaction.json")
+        if (!journal.isFile) {
+            deleteTree(stageDir)
+            return
+        }
+        if (!manifest.isFile) {
+            deleteTree(stageDir)
+            deleteTree(backupDir)
+            require(journal.delete()) { "Could not finalize the completed uninstall transaction." }
+            return
+        }
+        rollbackUninstall(gameDir, stageDir, journal)
+    }
+
+    private fun rollbackUninstall(gameDir: File, stageDir: File, journal: File) {
+        val records = JSONObject(journal.readText()).optJSONArray("files")
+            ?: throw IllegalStateException("Uninstall recovery record is damaged; staged files were preserved.")
+        for (i in records.length() - 1 downTo 0) {
             val record = records.getJSONObject(i)
             val relative = record.getString("path")
             val target = safeChild(gameDir, relative)
-            require(target.isFile && sha256(target) == record.optString("installedSha256")) {
-                "Installed file changed since this mod was enabled ($relative). No files were removed."
-            }
-            if (record.optBoolean("hadOriginal")) {
-                require(safeChild(backupDir, relative).isFile) {
-                    "Original backup missing for $relative; refusing destructive uninstall."
+            val staged = safeChild(stageDir, relative)
+            require(staged.isFile) { "Cannot recover installed mod file; staged copy missing for $relative" }
+            if (target.isFile) {
+                val currentHash = sha256(target)
+                val installedHash = record.getString("installedSha256")
+                if (currentHash == installedHash) continue
+                if (record.optBoolean("hadOriginal") && currentHash == record.optString("backupSha256")) {
+                    copyAtomic(staged, target)
+                } else {
+                    throw IllegalStateException("File changed during interrupted uninstall ($relative); recovery stopped without overwriting it.")
                 }
-            }
-        }
-
-        for (i in records.length() - 1 downTo 0) {
-            val record = records.getJSONObject(i)
-            val target = safeChild(gameDir, record.getString("path"))
-            if (record.optBoolean("hadOriginal")) {
-                safeChild(backupDir, record.getString("path")).copyTo(target, overwrite = true)
             } else {
-                require(target.delete()) { "Could not remove installed file ${record.getString("path")}" }
+                target.parentFile?.mkdirs()
+                copyAtomic(staged, target)
             }
         }
-        require(manifest.delete()) { "Files were restored, but the installation record could not be removed. Keep the backup folder." }
-        deleteTree(backupDir)
+        require(journal.delete()) { "Could not clear the recovered uninstall journal." }
+        deleteTree(stageDir)
     }
 
     private fun recoverInstallTransaction(gameDir: File, modId: String) {
@@ -239,15 +337,15 @@ internal object ReEngineModInstallEngine {
                 deleteTree(stageDir)
                 return
             }
-            if (stageDir.exists() && backupDir.exists()) {
+            val stagingMarker = File(stageDir, ".install-staging")
+            if (stagingMarker.isFile) {
                 deleteTree(stageDir)
                 deleteTree(backupDir)
                 return
             }
-            require(!backupDir.exists()) {
-                "A backup folder exists without a transaction record. It was preserved; inspect it before retrying."
+            require(!stageDir.exists() && !backupDir.exists()) {
+                "Unrecognized staging or backup data exists without a transaction record. It was preserved; inspect it before retrying."
             }
-            deleteTree(stageDir)
             return
         }
         if (manifest.isFile) {
@@ -271,7 +369,7 @@ internal object ReEngineModInstallEngine {
             if (target.isFile && sha256(target) == expectedHash) {
                 if (record.optBoolean("hadOriginal")) {
                     require(backup.isFile) { "Cannot recover original file; backup missing for $relative" }
-                    backup.copyTo(target, overwrite = true)
+                    copyAtomic(backup, target)
                 } else {
                     require(target.delete()) { "Could not roll back installed file $relative" }
                 }
@@ -300,7 +398,7 @@ internal object ReEngineModInstallEngine {
         val wanted = relative.lowercase()
         for (manifest in stateDir.listFiles().orEmpty().filter {
             it.isFile && it.extension.equals("json", true) &&
-                !it.name.endsWith(".install-transaction.json", true) &&
+                !it.name.endsWith("transaction.json", true) &&
                 it.nameWithoutExtension != modId
         }) {
             val root = try {
@@ -375,6 +473,27 @@ internal object ReEngineModInstallEngine {
         val rootPath = root.canonicalPath + File.separator
         require(child.canonicalPath.startsWith(rootPath)) { "Mod path escapes the selected folder" }
         return child
+    }
+
+    private fun copyAtomic(source: File, target: File) {
+        val parent = target.parentFile
+            ?: throw IllegalArgumentException("Target has no parent directory")
+        require(parent.exists() || parent.mkdirs()) { "Could not create target folder" }
+        val temporary = File.createTempFile(".${target.name}.", ".droiddeck-tmp", parent)
+        try {
+            source.inputStream().use { input ->
+                FileOutputStream(temporary).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            Files.move(
+                temporary.toPath(), target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
+            )
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
     }
 
     private fun writeAtomic(file: File, content: String) {
