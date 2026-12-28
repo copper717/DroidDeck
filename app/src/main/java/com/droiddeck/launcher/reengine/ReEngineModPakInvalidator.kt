@@ -8,9 +8,9 @@ import java.nio.ByteOrder
 /**
  * Reads and invalidates path entries in legacy RE Engine KPKA v4 archives.
  *
- * Callers must create and durably record an original-archive backup before
- * invoking [invalidate]. This class deliberately does not choose game PAKs,
- * manage backups, or claim that an installed mod has loaded in-game.
+ * Callers must durably record the original entry hashes and entry metadata
+ * before committing an installation. Only the eight hash bytes are changed;
+ * the remaining PAK data is left untouched.
  */
 internal object ReEngineModPakInvalidator {
     private const val HEADER_SIZE = 16L
@@ -83,9 +83,9 @@ internal object ReEngineModPakInvalidator {
     }
 
     /**
-     * Zeroes both path hashes for matching entries. The caller must have
-     * backed up the complete archive first and persist the returned entries
-     * in its transaction journal before considering installation complete.
+     * Zeroes both path hashes for matching entries. The caller must persist
+     * the returned original hashes and entry metadata in its transaction
+     * journal before considering installation complete.
      */
     fun invalidate(archive: File, paths: Collection<String>): List<Entry> {
         val matches = inspect(archive, paths).entries
