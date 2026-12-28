@@ -101,6 +101,50 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun overlappingModTransfersFileAndPreservesEmptyOriginalState() {
+        val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
+        try {
+            ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
+            ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
+            ReEngineModInstallEngine.uninstall(gameDir, "second-mod")
+            assertFalse(target.exists())
+            // The first mod's transferred file record is empty, so it can still be cleanly disabled.
+            ReEngineModInstallEngine.uninstall(gameDir, "first-mod")
+        } finally {
+            firstArchive.delete()
+            secondArchive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun overlappingModTransferRestoresAndRebacksUpOriginalGameFile() {
+        val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
+        target.parentFile?.mkdirs()
+        target.writeText("original game file")
+        try {
+            ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
+            ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            assertEquals(byteArrayOf(1, 2, 3).toList(), target.readBytes().toList())
+            ReEngineModInstallEngine.uninstall(gameDir, "second-mod")
+            assertEquals("original game file", target.readText())
+            ReEngineModInstallEngine.uninstall(gameDir, "first-mod")
+            assertEquals("original game file", target.readText())
+        } finally {
+            firstArchive.delete()
+            secondArchive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
         val archive = zip("natives/x64/mod.bin")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
