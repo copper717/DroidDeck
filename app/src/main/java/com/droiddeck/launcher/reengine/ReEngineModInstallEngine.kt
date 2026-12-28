@@ -440,7 +440,14 @@ internal object ReEngineModInstallEngine {
                 for (index in paks.sortedBy { names[it].lowercase() }) {
                     val staged = "pak/$index.pak"
                     val stagedPak = extract(index, staged)
-                    ReEngineModPakInvalidator.inspect(stagedPak, emptyList())
+                    try {
+                        ReEngineModPakInvalidator.inspect(stagedPak, emptyList())
+                    } catch (error: Exception) {
+                        throw IllegalArgumentException(
+                            "Mod PAK '${names[index]}' is not a supported KPKA v4 archive: ${error.message}",
+                            error,
+                        )
+                    }
                     targets += staged to nextSlot()
                 }
             }
@@ -458,12 +465,24 @@ internal object ReEngineModInstallEngine {
         nativePaths: List<String>,
     ): List<PakInvalidationRecord> {
         if (nativePaths.isEmpty()) return emptyList()
+        // Only inspect the game's actual RE Engine archive names. Other .pak files
+        // (for example unrelated caches or companion data) are not KPKA game archives.
         val archives = gameDir.listFiles().orEmpty().filter { file ->
-            file.isFile && file.extension.equals("pak", true)
+            file.isFile && (
+                file.name.equals(ReEngineModPak.BASE, true) ||
+                    ReEngineModPak.slotOf(file.name) != null
+                )
         }.sortedBy { it.name.lowercase() }
         val planned = ArrayList<PakInvalidationRecord>()
         for (archive in archives) {
-            val matches = ReEngineModPakInvalidator.inspect(archive, nativePaths).entries
+            val matches = try {
+                ReEngineModPakInvalidator.inspect(archive, nativePaths).entries
+            } catch (error: Exception) {
+                throw IllegalStateException(
+                    "Cannot inspect RE Engine archive '${archive.name}': ${error.message}",
+                    error,
+                )
+            }
             if (matches.isEmpty()) continue
             require(archive.canWrite()) { "Game PAK is read-only and cannot be safely invalidated: ${archive.name}" }
             // The transaction/manifest stores the exact original hash pairs and table indices.
