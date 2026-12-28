@@ -23,6 +23,7 @@ internal object ReEngineModCompatibility {
     fun analyze(files: List<String>): Result {
         val flagged = files.filter { path ->
             val name = path.substringAfterLast('/').lowercase()
+            if (name in setOf("dinput8.dll", "openvr_api.dll", "openxr_loader.dll")) return@filter false
             windowsOnlyExtensions.any { name.endsWith(it) }
         }.distinct()
 
