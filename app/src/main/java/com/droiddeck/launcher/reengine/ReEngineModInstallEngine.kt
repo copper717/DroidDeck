@@ -122,7 +122,8 @@ internal object ReEngineModInstallEngine {
             }
 
             val nativePaths = analysis.files.filter { it.startsWith("natives/", true) }
-            pakInvalidations = planPakInvalidations(gameDir, nativePaths)
+            val invalidationPlan = planPakInvalidations(gameDir, nativePaths)
+            pakInvalidations = invalidationPlan.records
             writeAtomic(journal, JSONObject()
                 .put("version", 2)
                 .put("modId", modId)
@@ -152,7 +153,10 @@ internal object ReEngineModInstallEngine {
             if (pakInvalidations.isEmpty() && (0 until planned.length()).none { planned.getJSONObject(it).optBoolean("hadOriginal") }) {
                 runCatching { deleteTree(backupDir) }
             }
-            return analysis
+            val warnings = invalidationPlan.warnings
+            return if (warnings.isEmpty()) analysis else analysis.copy(
+                explanation = analysis.explanation + "\n" + warnings.joinToString("\n")
+            )
         } catch (error: Exception) {
             if (manifest.isFile) {
                 runCatching { journal.delete() }
@@ -460,11 +464,16 @@ internal object ReEngineModInstallEngine {
         val entries: List<ReEngineModPakInvalidator.Entry>,
     )
 
+    private data class PakInvalidationPlan(
+        val records: List<PakInvalidationRecord>,
+        val warnings: List<String>,
+    )
+
     private fun planPakInvalidations(
         gameDir: File,
         nativePaths: List<String>,
-    ): List<PakInvalidationRecord> {
-        if (nativePaths.isEmpty()) return emptyList()
+    ): PakInvalidationPlan {
+        if (nativePaths.isEmpty()) return PakInvalidationPlan(emptyList(), emptyList())
         // Only inspect the game's actual RE Engine archive names. Other .pak files
         // (for example unrelated caches or companion data) are not KPKA game archives.
         val archives = gameDir.listFiles().orEmpty().filter { file ->
@@ -474,12 +483,21 @@ internal object ReEngineModInstallEngine {
                 )
         }.sortedBy { it.name.lowercase() }
         val planned = ArrayList<PakInvalidationRecord>()
+        val warnings = ArrayList<String>()
         for (archive in archives) {
+            val size = archive.length()
+            if (size == 0L) {
+                warnings += "Skipped empty RE Engine archive '${archive.name}' (0 bytes); it contains no entries to invalidate."
+                continue
+            }
+            require(size >= 16L) {
+                "Cannot inspect RE Engine archive '${archive.name}': file is only $size bytes; the KPKA header requires at least 16 bytes. Verify the game files before retrying."
+            }
             val matches = try {
                 ReEngineModPakInvalidator.inspect(archive, nativePaths).entries
             } catch (error: Exception) {
                 throw IllegalStateException(
-                    "Cannot inspect RE Engine archive '${archive.name}': ${error.message}",
+                    "Cannot inspect RE Engine archive '${archive.name}' ($size bytes): ${error.message}",
                     error,
                 )
             }
@@ -489,7 +507,7 @@ internal object ReEngineModInstallEngine {
             // Only those eight-byte TOC fields are changed, avoiding huge duplicate copies of game PAKs.
             planned += PakInvalidationRecord(archive.name, matches)
         }
-        return planned
+        return PakInvalidationPlan(planned, warnings)
     }
 
     private fun encodePakInvalidations(records: List<PakInvalidationRecord>): JSONArray =
