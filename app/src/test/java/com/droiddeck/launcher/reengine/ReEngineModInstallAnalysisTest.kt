@@ -145,6 +145,28 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun overlappingModDoesNotDeleteFileChangedOutsideItsOwnerManifest() {
+        val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
+        try {
+            ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
+            target.writeText("external change")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(secondArchive, gameDir, "second-mod", "Second Mod")
+            }
+            assertTrue(error.message.orEmpty().contains("changed since installation"))
+            assertEquals("external change", target.readText())
+            assertTrue(File(gameDir, ".droiddeck-modmanager/first-mod.json").isFile)
+        } finally {
+            firstArchive.delete()
+            secondArchive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
         val archive = zip("natives/x64/mod.bin")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
