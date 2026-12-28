@@ -122,7 +122,7 @@ internal object ReEngineModInstallEngine {
             }
 
             val nativePaths = analysis.files.filter { it.startsWith("natives/", true) }
-            pakInvalidations = planPakInvalidations(gameDir, nativePaths, backupDir)
+            pakInvalidations = planPakInvalidations(gameDir, nativePaths)
             writeAtomic(journal, JSONObject()
                 .put("version", 2)
                 .put("modId", modId)
@@ -183,11 +183,6 @@ internal object ReEngineModInstallEngine {
         val records = manifestRoot.optJSONArray("files")
             ?: throw IllegalStateException("The installation record is damaged; no files were changed.")
         val pakInvalidations = decodePakInvalidations(manifestRoot)
-        for (invalidation in pakInvalidations) {
-            require(safeChild(backupDir, "paks/${invalidation.path}").isFile) {
-                "Original PAK backup missing for ${invalidation.path}; refusing destructive uninstall."
-            }
-        }
         val backupDir = File(stateDir, "backups/$modId")
         val stageDir = File(stateDir, "uninstall-stage-$modId")
         val journal = File(stateDir, "$modId.uninstall-transaction.json")
@@ -461,7 +456,6 @@ internal object ReEngineModInstallEngine {
     private fun planPakInvalidations(
         gameDir: File,
         nativePaths: List<String>,
-        backupDir: File,
     ): List<PakInvalidationRecord> {
         if (nativePaths.isEmpty()) return emptyList()
         val archives = gameDir.listFiles().orEmpty().filter { file ->
@@ -472,14 +466,9 @@ internal object ReEngineModInstallEngine {
             val matches = ReEngineModPakInvalidator.inspect(archive, nativePaths).entries
             if (matches.isEmpty()) continue
             require(archive.canWrite()) { "Game PAK is read-only and cannot be safely invalidated: ${archive.name}" }
-            val relative = archive.name
-            val backup = safeChild(backupDir, "paks/$relative")
-            require(backup.parentFile?.exists() == true || backup.parentFile?.mkdirs() == true) {
-                "Could not create original PAK backup folder for $relative"
-            }
-            archive.copyTo(backup, overwrite = false)
-            FileOutputStream(backup, true).use { it.fd.sync() }
-            planned += PakInvalidationRecord(relative, matches)
+            // The transaction/manifest stores the exact original hash pairs and table indices.
+            // Only those eight-byte TOC fields are changed, avoiding huge duplicate copies of game PAKs.
+            planned += PakInvalidationRecord(archive.name, matches)
         }
         return planned
     }
