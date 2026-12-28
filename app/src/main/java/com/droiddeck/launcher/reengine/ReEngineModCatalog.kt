@@ -12,6 +12,7 @@ internal data class ReEngineModEntry(
     val id: String,
     val title: String,
     val archiveName: String,
+    val thumbnailPath: String? = null,
     val sourceUrl: String? = null,
     val enabled: Boolean = true,
     val importedAt: Long = System.currentTimeMillis(),
@@ -30,6 +31,7 @@ internal data class ReEngineModEntry(
         .put("id", id)
         .put("title", title)
         .put("archiveName", archiveName)
+        .put("thumbnailPath", thumbnailPath ?: JSONObject.NULL)
         .put("sourceUrl", sourceUrl ?: JSONObject.NULL)
         .put("enabled", enabled)
         .put("importedAt", importedAt)
@@ -49,6 +51,7 @@ internal data class ReEngineModEntry(
             id = json.getString("id"),
             title = json.optString("title", json.getString("id")),
             archiveName = json.getString("archiveName"),
+            thumbnailPath = json.optString("thumbnailPath").takeIf { it.isNotBlank() && it != "null" },
             sourceUrl = json.optString("sourceUrl").takeIf { it.isNotBlank() && it != "null" },
             enabled = json.optBoolean("enabled", true),
             importedAt = json.optLong("importedAt", 0L),
@@ -144,6 +147,9 @@ internal object ReEngineModStorage {
 
     fun archiveFile(context: android.content.Context, gameKey: String, modId: String): File =
         File(gameLibraryDir(context, gameKey), "archives/$modId.zip")
+
+    fun thumbnailFile(context: android.content.Context, gameKey: String, modId: String): File =
+        File(gameLibraryDir(context, gameKey), "thumbnails/$modId")
 
     /** Kept only for compatibility with legacy catalog/archive data. */
     fun legacyArchiveFile(context: android.content.Context, modId: String): File =
