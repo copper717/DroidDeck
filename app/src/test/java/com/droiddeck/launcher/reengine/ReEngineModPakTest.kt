@@ -117,4 +117,21 @@ class ReEngineModPakTest {
   }finally{mod.delete();source.delete();game.deleteRecursively()}
  }
 
+
+ @Test fun ignoresUnrelatedShortPakFilesWhenPlanningNativeInvalidations(){
+  val game=Files.createTempDirectory("game-unrelated-pak").toFile()
+  val base=File(game,ReEngineModPak.BASE)
+  val unrelated=File(game,"unrelated-cache.pak")
+  val source=File.createTempFile("base-resource",".bin").apply{writeText("base")}
+  val mod=zip("natives/x64/mod-resource.tex")
+  try{
+   ReEngineModPak.write(base,listOf("natives/x64/base-resource.tex" to source))
+   unrelated.writeBytes(byteArrayOf())
+   ReEngineModInstallEngine.install(mod,game,"native-mod")
+   assertTrue(File(game,"natives/x64/mod-resource.tex").isFile)
+   assertEquals(0L,unrelated.length())
+   ReEngineModInstallEngine.uninstall(game,"native-mod")
+  }finally{mod.delete();source.delete();game.deleteRecursively()}
+ }
+
 }
