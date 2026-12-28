@@ -218,6 +218,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                         try {
                             gameCatalog.save()
                             ReEngineModStorage.archiveFile(context, game.key, mod.id).delete()
+                        ReEngineModStorage.thumbnailFile(context, game.key, mod.id).delete()
                         } catch (error: Exception) {
                             removed?.let(gameCatalog::put)
                             throw error
