@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,7 +73,7 @@ private fun ReEngineModArtwork(installationMethod: String, thumbnailPath: String
     }
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
-            .size(width = 44.dp, height = 54.dp)
+            .size(width = 42.dp, height = 48.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
@@ -373,18 +375,18 @@ internal fun ReEngineModsPage(
             ) {
                 items(mods, key = { it.id }) { mod ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
                             ReEngineModArtwork(mod.installationMethod, mod.thumbnailPath)
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
                                     mod.title,
@@ -394,43 +396,27 @@ internal fun ReEngineModsPage(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    "${mod.fileCount} files • ${mod.archiveName}",
+                                    "${mod.fileCount} files • ${mod.installationMethod.replace('_', ' ')}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "Install method: ${mod.installationMethod.replace('_', ' ')}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = mod.installationExplanation ?: "The archive has not been analyzed yet.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = (if (mod.compatibilityBlocked) "✕ Windows-only / blocked: " else "⚠ Compatibility unverified: ") +
-                                        (mod.compatibilityReason ?: "Review mod requirements before use."),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (mod.compatibilityBlocked) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.tertiary,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    when {
-                                        mod.installedGameKey == selectedGame?.key -> "Files copied to this game • loading not verified"
-                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"} • loading not verified"
-                                        else -> "Not installed"
+                                    text = when {
+                                        mod.installedGameKey == selectedGame?.key -> "Installed • loading not verified"
+                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"}"
+                                        mod.compatibilityBlocked -> "Blocked • ${mod.compatibilityReason ?: "requirements not met"}"
+                                        else -> "Not installed • ${mod.compatibilityReason ?: "compatibility unverified"}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = when {
+                                        mod.compatibilityBlocked -> MaterialTheme.colorScheme.error
+                                        mod.installedGameKey == selectedGame?.key -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Switch(
@@ -439,13 +425,19 @@ internal fun ReEngineModsPage(
                                     (mod.installedGameKey == null || mod.installedGameKey == selectedGame.key),
                                 onCheckedChange = { onToggle(mod, it) },
                             )
-                            OutlinedButton(onClick = { onRemove(mod) }, enabled = !busy && mod.installedGameKey == null) {
-                                Text("Remove")
+                            IconButton(
+                                onClick = { onRemove(mod) },
+                                enabled = !busy && mod.installedGameKey == null,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remove mod",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
-                }
-            }
+                }            }
         }
     }
 }
