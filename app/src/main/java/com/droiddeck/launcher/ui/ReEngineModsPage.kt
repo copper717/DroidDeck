@@ -373,7 +373,7 @@ internal fun ReEngineModsPage(
             0 -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("\${mods.size} mods", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                    Text("${mods.size} mods", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onImportZip, enabled = !busy && selectedGame != null,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
@@ -393,14 +393,14 @@ internal fun ReEngineModsPage(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(mod.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("\${mod.fileCount} files • \${mod.installationMethod.replace('_', ' ')}",
+                                    Text("${mod.fileCount} files • ${mod.installationMethod.replace('_', ' ')}",
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(when {
                                         mod.installedGameKey == selectedGame?.key -> "Installed • in-game loading unverified"
-                                        mod.installedGameKey != null -> "Installed in \${mod.installedGameName ?: "another game"}"
-                                        mod.compatibilityBlocked -> "Blocked • \${mod.compatibilityReason ?: "requirements not met"}"
-                                        else -> "Not installed • \${mod.compatibilityReason ?: "compatibility unverified"}"
+                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"}"
+                                        mod.compatibilityBlocked -> "Blocked • ${mod.compatibilityReason ?: "requirements not met"}"
+                                        else -> "Not installed • ${mod.compatibilityReason ?: "compatibility unverified"}"
                                     }, style = MaterialTheme.typography.labelSmall,
                                         color = if (mod.compatibilityBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -450,7 +450,7 @@ internal fun ReEngineModsPage(
                                         contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Column(Modifier.weight(1f)) {
                                         Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(if (entry.isDirectory) "Folder" else "\${entry.length()} bytes",
+                                        Text(if (entry.isDirectory) "Folder" else "${entry.length()} bytes",
                                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -485,7 +485,7 @@ internal fun ReEngineModsPage(
                                 frameworkDir?.isDirectory == true -> "reframework folder detected • dinput8.dll not found"
                                 else -> "REFramework files not detected in this game folder"
                             }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Game root: \${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
+                            Text("Game root: ${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Divider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -504,7 +504,7 @@ internal fun ReEngineModsPage(
                                     Icon(Icons.Outlined.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Column(Modifier.weight(1f)) {
                                         Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("\${file.length()} bytes • \${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
+                                        Text("${file.length()} bytes • ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
                                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Text("Read", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
