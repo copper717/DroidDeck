@@ -9,7 +9,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 /** Regression coverage for generated patch archives and transactional removal. */
 class ReEngineModPakTest {
- private fun zip(vararg names:String):File {val file=File.createTempFile("mod",".zip");ZipOutputStream(file.outputStream()).use{out->names.forEach{out.putNextEntry(ZipEntry(it));out.write("data".toByteArray());out.closeEntry()}};return file}
+ private fun zip(vararg names:String):File {
+  val file=File.createTempFile("mod",".zip")
+  ZipOutputStream(file.outputStream()).use{out->names.forEach{name->
+   out.putNextEntry(ZipEntry(name))
+   if(name.endsWith(".pak",true)){
+    val source=File.createTempFile("pak-source",".bin").apply{writeText("pak-data")}
+    val pak=File.createTempFile("mod-pak",".pak")
+    try{ReEngineModPak.write(pak,listOf("natives/x64/mod-resource.tex" to source));out.write(pak.readBytes())}
+    finally{source.delete();pak.delete()}
+   }else out.write("data".toByteArray())
+   out.closeEntry()
+  }}
+  return file
+ }
  @Test fun generatedPakUsesSortedHashTableAndValidV4Header(){
   val output=File.createTempFile("generated",".pak")
   val z=File.createTempFile("z-file",".bin").apply{writeText("z")}
@@ -30,13 +43,31 @@ class ReEngineModPakTest {
   }finally{output.delete();z.delete();a.delete()}
  }
  @Test fun hashMatchesMurmur3(){assertEquals(0xb5032b8c.toInt(),ReEngineModPak.hash("natives/x64/a.tex"))}
- @Test fun installsPatchesAndFrameworkThenRemovesThemInReverseOrder(){
-  val game=Files.createTempDirectory("game").toFile();val first=zip("Mod/natives/x64/a.tex","Mod/extra.pak");val second=zip("dinput8.dll","openvr_api.dll","reframework/autorun/a.lua","natives/x64/b.tex")
-  try{File(game,ReEngineModPak.BASE).writeText("base");ReEngineModInstallEngine.install(first,game,"first");ReEngineModInstallEngine.install(second,game,"second")
-   assertTrue(File(game,ReEngineModPak.patchName(3)).isFile);assertTrue(File(game,"reframework/autorun/a.lua").isFile);assertFalse(File(game,"openvr_api.dll").exists())
-   assertTrue(runCatching{ReEngineModInstallEngine.uninstall(game,"first")}.isFailure);ReEngineModInstallEngine.uninstall(game,"second");ReEngineModInstallEngine.uninstall(game,"first")
-   assertFalse(File(game,ReEngineModPak.patchName(1)).exists());assertFalse(File(game,"dinput8.dll").exists());assertEquals("base",File(game,ReEngineModPak.BASE).readText())
-  }finally{first.delete();second.delete();game.deleteRecursively()}
+ @Test fun installsLooseNativesWithOriginalPakInvalidationAndPatchPaksInOrder(){
+  val game=Files.createTempDirectory("game").toFile()
+  val base=File(game,ReEngineModPak.BASE)
+  val baseA=File.createTempFile("base-a",".bin").apply{writeText("base-a")}
+  val baseB=File.createTempFile("base-b",".bin").apply{writeText("base-b")}
+  val first=zip("Mod/natives/x64/a.tex","Mod/extra.pak")
+  val second=zip("dinput8.dll","openvr_api.dll","reframework/autorun/a.lua","natives/x64/b.tex","extra2.pak")
+  try{
+   ReEngineModPak.write(base,listOf("natives/x64/a.tex" to baseA,"natives/x64/b.tex" to baseB))
+   val originalBase=base.readBytes()
+   ReEngineModInstallEngine.install(first,game,"first")
+   assertTrue(File(game,"natives/x64/a.tex").isFile)
+   assertTrue(File(game,ReEngineModPak.patchName(1)).isFile)
+   ReEngineModInstallEngine.install(second,game,"second")
+   assertTrue(File(game,ReEngineModPak.patchName(2)).isFile)
+   assertTrue(File(game,"reframework/autorun/a.lua").isFile)
+   assertFalse(File(game,"openvr_api.dll").exists())
+   assertTrue(runCatching{ReEngineModInstallEngine.uninstall(game,"first")}.isFailure)
+   ReEngineModInstallEngine.uninstall(game,"second")
+   ReEngineModInstallEngine.uninstall(game,"first")
+   assertFalse(File(game,ReEngineModPak.patchName(1)).exists())
+   assertFalse(File(game,ReEngineModPak.patchName(2)).exists())
+   assertFalse(File(game,"dinput8.dll").exists())
+   assertTrue(originalBase.contentEquals(base.readBytes()))
+  }finally{first.delete();second.delete();baseA.delete();baseB.delete();game.deleteRecursively()}
  }
  @Test fun invalidatesAndRestoresMatchingOriginalPakEntries(){
   val pak=File.createTempFile("original",".pak")
