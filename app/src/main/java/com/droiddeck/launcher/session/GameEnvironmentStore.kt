@@ -120,6 +120,14 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
+    fun addDllOverride(context: Context, scope: String, dll: String, value: String): GameEnvironment.Config {
+        val config = read(context)
+        val updated = GameEnvironment.withDllOverride(config, scope, dll, value)
+        if (updated != config) save(context, updated)
+        return updated
+    }
+
+    @Synchronized
     fun setDefault(context: Context, scope: String, name: String, value: String): Boolean {
         val config = read(context)
         if (GameEnvironment.hasOverride(config, scope, name)) return false
