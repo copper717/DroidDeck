@@ -118,19 +118,41 @@ class ReEngineModPakTest {
  }
 
 
- @Test fun ignoresUnrelatedShortPakFilesWhenPlanningNativeInvalidations(){
-  val game=Files.createTempDirectory("game-unrelated-pak").toFile()
+ @Test fun skipsEmptyNamedGamePatchArchiveAndReportsWarning(){
+  val game=Files.createTempDirectory("game-empty-patch").toFile()
   val base=File(game,ReEngineModPak.BASE)
-  val unrelated=File(game,"unrelated-cache.pak")
+  val emptyPatch=File(game,ReEngineModPak.patchName(3))
   val source=File.createTempFile("base-resource",".bin").apply{writeText("base")}
   val mod=zip("natives/x64/mod-resource.tex")
   try{
    ReEngineModPak.write(base,listOf("natives/x64/base-resource.tex" to source))
-   unrelated.writeBytes(byteArrayOf())
-   ReEngineModInstallEngine.install(mod,game,"native-mod")
+   emptyPatch.writeBytes(byteArrayOf())
+   val result=ReEngineModInstallEngine.install(mod,game,"native-mod")
    assertTrue(File(game,"natives/x64/mod-resource.tex").isFile)
-   assertEquals(0L,unrelated.length())
+   assertEquals(0L,emptyPatch.length())
+   assertTrue(result.explanation.contains(emptyPatch.name))
+   assertTrue(result.explanation.contains("0 bytes"))
    ReEngineModInstallEngine.uninstall(game,"native-mod")
+  }finally{mod.delete();source.delete();game.deleteRecursively()}
+ }
+
+ @Test fun rejectsNamedGamePakShorterThanHeaderAndReportsItsSize(){
+  val game=Files.createTempDirectory("game-short-pak").toFile()
+  val base=File(game,ReEngineModPak.BASE)
+  val shortPatch=File(game,ReEngineModPak.patchName(3))
+  val source=File.createTempFile("base-resource",".bin").apply{writeText("base")}
+  val mod=zip("natives/x64/mod-resource.tex")
+  try{
+   ReEngineModPak.write(base,listOf("natives/x64/base-resource.tex" to source))
+   shortPatch.writeBytes(ByteArray(8))
+   val error=runCatching {
+    ReEngineModInstallEngine.install(mod,game,"native-mod")
+   }.exceptionOrNull()
+   assertTrue(error is IllegalArgumentException || error is IllegalStateException)
+   assertTrue(error?.message.orEmpty().contains(shortPatch.name))
+   assertTrue(error?.message.orEmpty().contains("8 bytes"))
+   assertEquals(8L,shortPatch.length())
+   assertFalse(File(game,"natives/x64/mod-resource.tex").exists())
   }finally{mod.delete();source.delete();game.deleteRecursively()}
  }
 
