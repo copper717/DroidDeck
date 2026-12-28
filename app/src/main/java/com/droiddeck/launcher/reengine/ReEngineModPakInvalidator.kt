@@ -80,15 +80,37 @@ internal object ReEngineModPakInvalidator {
      */
     fun invalidate(archive: File, paths: Collection<String>): List<Entry> {
         val matches = inspect(archive, paths).entries
-        if (matches.isEmpty()) return emptyList()
+        invalidateEntries(archive, matches)
+        return matches
+    }
+
+    /** Invalidates a previously inspected set of entries and is safe to retry after a partial transaction. */
+    fun invalidateEntries(archive: File, entries: Collection<Entry>) {
+        require(archive.isFile && archive.canWrite()) { "PAK archive is not writable: ${archive.name}" }
         RandomAccessFile(archive, "rw").use { pak ->
-            for (entry in matches) {
+            require(pak.length() >= HEADER_SIZE) { "PAK archive is shorter than its header" }
+            val header = ByteArray(HEADER_SIZE.toInt())
+            pak.seek(0)
+            pak.readFully(header)
+            require(String(header, 0, 4, Charsets.US_ASCII) == "KPKA" &&
+                (header[4].toInt() and 0xff) == SUPPORTED_MAJOR_VERSION) {
+                "PAK archive changed format; refusing to invalidate entries"
+            }
+            val count = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(8)
+            require(count >= 0 && count.toLong() <= (pak.length() - HEADER_SIZE) / ENTRY_SIZE) {
+                "PAK entry table is truncated"
+            }
+            for (entry in entries) {
+                require(entry.index in 0 until count) { "PAK entry index is out of range" }
                 val offset = HEADER_SIZE + entry.index.toLong() * ENTRY_SIZE
                 pak.seek(offset)
                 val current = ByteArray(8)
                 pak.readFully(current)
                 val hashes = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
-                require(hashes.getInt(0) == entry.lowerHash && hashes.getInt(4) == entry.upperHash) {
+                val lower = hashes.getInt(0)
+                val upper = hashes.getInt(4)
+                if (lower == 0 && upper == 0) continue
+                require(lower == entry.lowerHash && upper == entry.upperHash) {
                     "PAK entry ${entry.index} changed during invalidation; refusing to overwrite it"
                 }
                 pak.seek(offset)
@@ -96,7 +118,6 @@ internal object ReEngineModPakInvalidator {
             }
             pak.fd.sync()
         }
-        return matches
     }
 
     /** Restores only entries that are still invalidated; unexpected edits are preserved. */
@@ -122,8 +143,11 @@ internal object ReEngineModPakInvalidator {
                 val current = ByteArray(8)
                 pak.readFully(current)
                 val hashes = ByteBuffer.wrap(current).order(ByteOrder.LITTLE_ENDIAN)
-                require(hashes.getInt(0) == 0 && hashes.getInt(4) == 0) {
-                    "PAK entry ${entry.index} is no longer invalidated; refusing to overwrite it"
+                val lower = hashes.getInt(0)
+                val upper = hashes.getInt(4)
+                if (lower == entry.lowerHash && upper == entry.upperHash) continue
+                require(lower == 0 && upper == 0) {
+                    "PAK entry ${entry.index} changed after invalidation; refusing to overwrite it"
                 }
                 pak.seek(offset)
                 val restored = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
