@@ -66,7 +66,7 @@ internal object ReEngineModPakInvalidator {
                     "PAK entry $index points outside the archive"
                 }
                 if (lower != 0 || upper != 0) {
-                    if (lower to upper in wanted) matches += Entry(index, lower, upper)
+                    if ((lower to upper) in wanted) matches += Entry(index, lower, upper)
                 }
             }
             return ArchiveInfo(major, minor, count, matches)
@@ -136,7 +136,7 @@ internal object ReEngineModPakInvalidator {
 
     private fun pathHashes(paths: Collection<String>): Set<Pair<Int, Int>> =
         paths.map { raw ->
-            val path = raw.replace('\\\\', '/').trimStart('/')
+            val path = raw.replace('\\', '/').trimStart('/')
             require(path.isNotBlank() && !path.split('/').any { it.isBlank() || it == "." || it == ".." }) {
                 "Invalid RE Engine resource path: $raw"
             }
