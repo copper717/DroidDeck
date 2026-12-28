@@ -30,46 +30,41 @@ internal object ReEngineModInstallEngine {
         val pakFiles = paths.filter { it.substringAfterLast('/').endsWith(".pak", true) }
         val hasPak = pakFiles.isNotEmpty()
         val hasNative = paths.any { it.startsWith("natives/", true) }
-        val hasFrameworkLayout = lowerPaths.any {
-            it.startsWith("reframework/") || it.startsWith("firstnatives/") || it.startsWith("pak_mods/")
+        val hasFrameworkLayout = lowerPaths.any { it.startsWith("reframework/") || it == "dinput8.dll" }
+        val hasUnsupportedLoader = lowerPaths.any {
+            it.startsWith("firstnatives/") || it.substringAfterLast('/') in setOf("reframework.ini", "dinput8.ini")
         }
-        val hasFrameworkConfig = lowerPaths.any {
-            it.substringAfterLast('/') in setOf("reframework.ini", "dinput8.ini")
-        }
-        val hasWindowsLoader = paths.any {
-            it.substringAfterLast('.', "").lowercase() in setOf("dll", "exe", "asi", "bat", "cmd", "ps1", "msi")
+        val hasWindowsLoader = lowerPaths.any {
+            it.substringAfterLast('.', "") in setOf("dll", "exe", "asi", "bat", "cmd", "ps1", "msi") &&
+                it != "dinput8.dll" && it !in VR_DLLS
         }
         val requirements = buildList {
-            if (hasFrameworkLayout || hasFrameworkConfig) add("REFramework / FirstNatives loader")
-            if (hasPak) add("PAK loading or archive invalidation")
+            if (hasFrameworkLayout) add("REFramework (dinput8.dll) under Proton")
+            if (hasPak || hasNative) add("PAK patch slot")
+            if (hasUnsupportedLoader) add("Unsupported loader")
             if (hasWindowsLoader) add("Windows executable or native loader")
-        }.distinct()
+        }
         val profile = when {
             gameName.orEmpty().contains("resident evil 2", true) -> "Resident Evil 2 profile"
             gameName.orEmpty().contains("resident evil 3", true) -> "Resident Evil 3 profile"
             gameName.orEmpty().contains("resident evil 4", true) -> "Resident Evil 4 profile"
             else -> "Generic RE Engine"
         }
-        return when {
-            hasWindowsLoader -> Analysis(Method.FRAMEWORK_OR_PATCHER, paths,
-                "Contains Windows loader or patcher files. Android cannot run these directly. No files were installed.",
-                false, requirements, profile)
-            hasFrameworkLayout || hasFrameworkConfig -> Analysis(Method.FRAMEWORK_OR_PATCHER, paths,
-                "REFramework-style layout detected. A compatible loader must be verified before installation.",
-                false, requirements, profile)
-            hasPak && hasNative -> Analysis(Method.MIXED_PAK_AND_LOOSE, paths,
-                "Mixed PAK and loose-file package detected. PAK handling is not enabled for this game profile; partial installation is blocked.",
-                false, requirements, profile)
-            hasPak -> Analysis(Method.PAK_ARCHIVE, paths,
-                "PAK archive detected. Installation requires a verified game-version profile; No PAK files are modified.",
-                false, requirements, profile)
-            hasNative -> Analysis(Method.NATIVE_LOOSE_FILES, paths,
-                "Native loose-file layout detected. Files can be installed transactionally with backups and conflict checks. Copying does not prove in-game loading.",
-                true, requirements, profile)
-            else -> Analysis(Method.UNKNOWN, paths,
-                "No supported RE Engine layout was found. The original archive is preserved and nothing is installed.",
-                false, requirements, profile)
+        val method = when {
+            hasWindowsLoader || hasUnsupportedLoader || hasFrameworkLayout -> Method.FRAMEWORK_OR_PATCHER
+            hasPak && hasNative -> Method.MIXED_PAK_AND_LOOSE
+            hasPak -> Method.PAK_ARCHIVE
+            hasNative -> Method.NATIVE_LOOSE_FILES
+            else -> Method.UNKNOWN
         }
+        val supported = !hasWindowsLoader && !hasUnsupportedLoader && method != Method.UNKNOWN
+        val explanation = when {
+            hasWindowsLoader -> "Contains Windows loader or patcher files other than REFramework's dinput8.dll. Nothing is installed."
+            hasUnsupportedLoader -> "Needs a loader that is not supported. Nothing is installed."
+            method == Method.UNKNOWN -> "No supported RE Engine layout was found. Nothing is installed."
+            else -> "Natives and PAK files are added as patch PAKs; REFramework files are copied with backups. Copying does not prove in-game loading."
+        }
+        return Analysis(method, paths, explanation, supported, requirements, profile)
     }
 
     fun install(archive: File, gameDir: File, modId: String, modTitle: String? = null, gameName: String? = null): Analysis {
@@ -79,8 +74,6 @@ internal object ReEngineModInstallEngine {
 
         val analysis = analyze(archive, gameName)
         require(analysis.installableNow) { analysis.explanation }
-        val targetFiles = analysis.files.filter { it.startsWith("natives/", true) }
-        require(targetFiles.isNotEmpty()) { "No native files found after archive layout detection" }
 
         val stateDir = File(gameDir, STATE_DIRECTORY)
         require(stateDir.exists() || stateDir.mkdirs()) { "Could not create mod-manager state directory" }
@@ -97,33 +90,15 @@ internal object ReEngineModInstallEngine {
 
         val planned = JSONArray()
         try {
-            ZipFile(archive).use { zip ->
-                for (archivePath in targetFiles) {
-                    val entry = findArchiveEntry(zip, archivePath)
-                        ?: throw IllegalArgumentException("Archive entry missing: $archivePath")
-                    require(!entry.isDirectory) { "Archive entry is not a file: $archivePath" }
-                    val staged = safeChild(stageDir, archivePath)
-                    require(staged.parentFile?.exists() == true || staged.parentFile?.mkdirs() == true) {
-                        "Could not create staging folder for $archivePath"
-                    }
-                    zip.getInputStream(entry).use { input ->
-                        FileOutputStream(staged).use { output ->
-                            input.copyTo(output)
-                            output.fd.sync()
-                        }
-                    }
-                }
-            }
-
-            val resolved = targetFiles.map { archivePath ->
-                val target = resolveExistingCase(gameDir, archivePath)
+            val targets = stageFiles(archive, gameDir, stageDir, analysis.files)
+            require(targets.isNotEmpty()) { "No installable files found after archive layout detection" }
+            val resolved = targets.map { (stagedPath, targetPath) ->
+                val target = resolveExistingCase(gameDir, targetPath)
                 val relative = gameDir.toPath().relativize(target.toPath()).toString().replace(File.separatorChar, '/')
                 val owner = findOtherModOwner(stateDir, modId, relative)
-                require(owner == null) {
-                    "This file is already owned by $owner ($relative). Disable that mod before installing this one."
-                }
+                require(owner == null) { "This file is already owned by $owner ($relative). Disable that mod before installing this one." }
                 require(!target.exists() || target.isFile) { "Mod target is not a regular file: $relative" }
-                Triple(archivePath, relative, target)
+                Triple(stagedPath, relative, target)
             }
 
             for ((archivePath, relative, target) in resolved) {
@@ -211,6 +186,7 @@ internal object ReEngineModInstallEngine {
             for (i in 0 until records.length()) {
                 val record = records.getJSONObject(i)
                 val relative = record.getString("path")
+                requireNoLaterPatchOwner(gameDir, stateDir, modId, relative)
                 val target = safeChild(gameDir, relative)
                 val installedHash = record.optString("installedSha256")
                 require(target.isFile && sha256(target) == installedHash) {
@@ -420,13 +396,51 @@ internal object ReEngineModInstallEngine {
         return null
     }
 
-    private fun findArchiveEntry(zip: ZipFile, wanted: String) =
-        zip.entries().asSequence().firstOrNull { entry ->
-            if (entry.isDirectory) false else {
-                val normalized = ReEngineModArchive.normalizeEntryPath(entry.name) ?: return@firstOrNull false
-                normalizeModRoot(listOf(normalized)).firstOrNull()?.equals(wanted, true) == true
+    private fun stageFiles(archive: File, gameDir: File, stageDir: File, paths: List<String>): List<Pair<String, String>> {
+        val targets = ArrayList<Pair<String, String>>()
+        ZipFile(archive).use { zip ->
+            val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList()
+            val names = normalizeModRoot(entries.map { requireNotNull(ReEngineModArchive.normalizeEntryPath(it.name)) { "Unsafe ZIP entry path: ${it.name}" } })
+            fun extract(index: Int, stagedPath: String): File {
+                val staged = safeChild(stageDir, stagedPath)
+                require(staged.parentFile?.exists() == true || staged.parentFile?.mkdirs() == true) { "Could not create staging folder for $stagedPath" }
+                zip.getInputStream(entries[index]).use { input -> FileOutputStream(staged).use { output -> input.copyTo(output); output.fd.sync() } }
+                return staged
+            }
+            val packNatives = resolveExistingCase(gameDir, ReEngineModPak.BASE).isFile
+            val natives = ArrayList<Pair<String, File>>()
+            val paks = ArrayList<Int>()
+            paths.forEach { require(it in names) { "Archive entry missing: $it" } }
+            for ((index, name) in names.withIndex()) when {
+                name.startsWith("reframework/", true) || name.equals("dinput8.dll", true) -> { extract(index, name); targets += name to name }
+                name.startsWith("natives/", true) && packNatives -> natives += name to extract(index, "raw/$index")
+                name.startsWith("natives/", true) -> { extract(index, name); targets += name to name }
+                name.endsWith(".pak", true) -> paks += index
+            }
+            if (paks.isNotEmpty() || natives.isNotEmpty()) {
+                require(resolveExistingCase(gameDir, ReEngineModPak.BASE).isFile) { "${ReEngineModPak.BASE} was not found; this does not look like a supported RE Engine game." }
+                var slot = 1
+                fun nextSlot(): String { while (resolveExistingCase(gameDir, ReEngineModPak.patchName(slot)).exists()) slot++; return ReEngineModPak.patchName(slot++) }
+                for (index in paks.sortedBy { names[it].lowercase() }) { val staged = "pak/$index.pak"; extract(index, staged); targets += staged to nextSlot() }
+                if (natives.isNotEmpty()) {
+                    val pak = safeChild(stageDir, "pak/natives.pak")
+                    require(pak.parentFile?.exists() == true || pak.parentFile?.mkdirs() == true) { "Could not create staging folder" }
+                    ReEngineModPak.write(pak, natives); targets += "pak/natives.pak" to nextSlot()
+                }
             }
         }
+        return targets
+    }
+
+    private fun requireNoLaterPatchOwner(gameDir: File, stateDir: File, modId: String, relative: String) {
+        var slot = ReEngineModPak.slotOf(relative) ?: return
+        while (true) {
+            val next = resolveExistingCase(gameDir, ReEngineModPak.patchName(++slot))
+            if (!next.isFile) return
+            val owner = findOtherModOwner(stateDir, modId, next.name)
+            require(owner == null) { "Disable $owner first: it was installed after this mod." }
+        }
+    }
 
     private fun resolveExistingCase(root: File, relative: String): File {
         var current = root
@@ -448,7 +462,7 @@ internal object ReEngineModInstallEngine {
     private fun normalizeModRoot(paths: List<String>): List<String> {
         fun hasKnownLayout(items: List<String>) = items.any {
             it.startsWith("natives/", true) || it.startsWith("reframework/", true) ||
-                it.startsWith("firstnatives/", true) || it.startsWith("pak_mods/", true)
+                it.startsWith("firstnatives/", true) || it.startsWith("pak_mods/", true) || it.equals("dinput8.dll", true)
         }
         val repeatedNativeRoot = paths.map {
             if (it.startsWith("natives/natives/", true)) it.substringAfter("natives/", "") else it
@@ -524,5 +538,6 @@ internal object ReEngineModInstallEngine {
         file.walkBottomUp().forEach { require(!it.exists() || it.delete()) { "Could not remove temporary mod-manager data: $it" } }
     }
 
+    private val VR_DLLS = setOf("openvr_api.dll", "openxr_loader.dll")
     private const val STATE_DIRECTORY = ".droiddeck-modmanager"
 }
