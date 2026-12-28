@@ -444,7 +444,8 @@ internal object ReEngineModInstallEngine {
                 }
                 for (index in paks.sortedBy { names[it].lowercase() }) {
                     val staged = "pak/$index.pak"
-                    extract(index, staged)
+                    val stagedPak = extract(index, staged)
+                    ReEngineModPakInvalidator.inspect(stagedPak, emptyList())
                     targets += staged to nextSlot()
                 }
             }
