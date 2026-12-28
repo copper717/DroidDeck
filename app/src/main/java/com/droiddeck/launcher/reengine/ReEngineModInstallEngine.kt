@@ -459,7 +459,7 @@ internal object ReEngineModInstallEngine {
     ): List<PakInvalidationRecord> {
         if (nativePaths.isEmpty()) return emptyList()
         val archives = gameDir.listFiles().orEmpty().filter { file ->
-            file.isFile && (file.name.equals(ReEngineModPak.BASE, true) || ReEngineModPak.slotOf(file.name) != null)
+            file.isFile && file.extension.equals("pak", true)
         }.sortedBy { it.name.lowercase() }
         val planned = ArrayList<PakInvalidationRecord>()
         for (archive in archives) {
