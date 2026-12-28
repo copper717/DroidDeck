@@ -83,6 +83,24 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun conflictExplainsWhichInstalledModOwnsTheFile() {
+        val archive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        try {
+            ReEngineModInstallEngine.install(archive, gameDir, "first-mod", "First Mod")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(archive, gameDir, "second-mod", "Second Mod")
+            }
+            assertTrue(error.message.orEmpty().contains("First Mod"))
+            assertTrue(error.message.orEmpty().contains("installed copy is still present"))
+            assertTrue(error.message.orEmpty().contains("natives/x64/objectroot/scene/system/_masters.scn.19"))
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
         val archive = zip("natives/x64/mod.bin")
         val gameDir = Files.createTempDirectory("reengine-game").toFile()
