@@ -16,6 +16,24 @@ class GameEnvironmentTest {
         assertEquals(config, GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b"))
     }
 
+    @Test fun explicitGameRemovalOfDllOverridesIsPreserved() {
+        val config = GameEnvironment.Config(
+            shared = mapOf("WINEDLLOVERRIDES" to "winmm=n,b"),
+            games = mapOf("42" to mapOf("WINEDLLOVERRIDES" to null)),
+        )
+        assertEquals(config, GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b"))
+    }
+
+    @Test fun unrelatedGameDllOverridesAreMergedWithoutChangingSharedSettings() {
+        val config = GameEnvironment.Config(
+            shared = mapOf("WINEDLLOVERRIDES" to "winmm=n,b"),
+            games = mapOf("42" to mapOf("WINEDLLOVERRIDES" to "version=b")),
+        )
+        val updated = GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b")
+        assertEquals("version=b;dinput8=n,b", updated.games["42"]?.get("WINEDLLOVERRIDES"))
+        assertEquals("winmm=n,b", updated.shared["WINEDLLOVERRIDES"])
+    }
+
     @Test fun defaultsDetectGraphicsCapabilitiesAndKeepCaching() {
         val values = GameEnvironment.defaults("")
         assertEquals("false", values["MESA_SHADER_CACHE_DISABLE"])
