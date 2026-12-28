@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GameEnvironmentTest {
+    @Test fun frameworkDllOverrideAddsWithoutClobberingExistingOverrides() {
+        val config = GameEnvironment.Config(shared = mapOf("WINEDLLOVERRIDES" to "winmm=n,b"))
+        val updated = GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b")
+        assertEquals("winmm=n,b;dinput8=n,b", updated.games["42"]?.get("WINEDLLOVERRIDES"))
+        assertEquals("winmm=n,b", updated.shared["WINEDLLOVERRIDES"])
+    }
+
+    @Test fun explicitGameDllOverrideIsPreserved() {
+        val config = GameEnvironment.Config(games = mapOf("42" to mapOf("WINEDLLOVERRIDES" to "dinput8=b")))
+        assertEquals(config, GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b"))
+    }
+
     @Test fun defaultsDetectGraphicsCapabilitiesAndKeepCaching() {
         val values = GameEnvironment.defaults("")
         assertEquals("false", values["MESA_SHADER_CACHE_DISABLE"])
