@@ -14,6 +14,7 @@ internal data class ReEngineInstalledGame(
     val name: String,
     val folder: File,
     val source: String,
+    val profileKey: String,
 )
 
 internal object ReEngineInstalledGames {
@@ -31,6 +32,7 @@ internal object ReEngineInstalledGames {
                     name = game.name,
                     folder = folder,
                     source = game.source,
+                    profileKey = game.profileKey,
                 )
             }
             .distinctBy { it.folder.absolutePath }
