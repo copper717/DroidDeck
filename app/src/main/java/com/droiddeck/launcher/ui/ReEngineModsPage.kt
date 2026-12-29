@@ -3,7 +3,9 @@ package com.droiddeck.launcher.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Divider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TextButton
@@ -242,6 +244,56 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     )
 }
 
+private data class ModItem(
+    val id: String,
+    val name: String,
+    val fileCount: Int,
+    val type: String,
+    val enabled: Boolean,
+    val thumbnailPath: String?,
+    val source: ReEngineModEntry,
+)
+
+@Composable
+private fun ReEngineModRow(
+    mod: ModItem,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .heightIn(min = 62.dp)
+            .padding(start = 8.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ReEngineModArtwork(mod.type, mod.thumbnailPath)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(mod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (mod.enabled) "● Installed • unverified" else "○ Not installed") +
+                    " · " + mod.fileCount + " files · " + mod.type.replace('_', ' '),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (mod.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = mod.enabled,
+            enabled = !busy && (mod.enabled || (mod.source.installableNow && !mod.source.compatibilityBlocked)),
+            onCheckedChange = onToggle,
+        )
+        IconButton(onClick = onDelete, enabled = !busy && mod.source.installedGameKey == null) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete " + mod.name,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 internal fun ReEngineModsPage(
     installedGames: List<ReEngineInstalledGame>,
@@ -259,6 +311,7 @@ internal fun ReEngineModsPage(
 ) {
     var gameMenuExpanded by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
+    var onlyEnabled by remember(selectedGame?.key) { mutableStateOf(false) }
     var browseFolder by remember(selectedGame?.key) { mutableStateOf(selectedGame?.folder) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var logs by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -323,6 +376,21 @@ internal fun ReEngineModsPage(
 
     val frameworkDir = selectedGame?.let { File(it.folder, "reframework") }
     val proxyDll = selectedGame?.let { File(it.folder, "dinput8.dll") }
+    val uiMods = remember(mods, selectedGame?.key) {
+        mods.map { entry ->
+            ModItem(
+                id = entry.id,
+                name = entry.title,
+                fileCount = entry.fileCount,
+                type = entry.installationMethod,
+                enabled = selectedGame != null && entry.installedGameKey == selectedGame.key,
+                thumbnailPath = entry.thumbnailPath,
+                source = entry,
+            )
+        }
+    }
+    val enabledCount = uiMods.count { it.enabled }
+    val shownMods = if (onlyEnabled) uiMods.filter { it.enabled } else uiMods
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -371,55 +439,60 @@ internal fun ReEngineModsPage(
 
         when (tab) {
             0 -> {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${mods.size} mods", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(onClick = onImportZip, enabled = !busy && selectedGame != null,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                        Text(if (busy) "Working…" else "Import mod")
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = !onlyEnabled,
+                        onClick = { onlyEnabled = false },
+                        label = { Text("All " + uiMods.size) },
+                    )
+                    FilterChip(
+                        selected = onlyEnabled,
+                        onClick = { onlyEnabled = true },
+                        label = { Text("Installed " + enabledCount) },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = onImportZip,
+                        enabled = !busy && selectedGame != null,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (busy) "Working…" else "Import")
                     }
                 }
-                if (mods.isEmpty()) {
-                    Text("No mods imported. Import a ZIP, RAR or 7z archive to inspect compatibility.",
-                        Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (shownMods.isEmpty()) {
+                    Text(
+                        if (onlyEnabled) "No installed mods for this game."
+                        else "No mods imported. Import a ZIP, RAR or 7z archive to inspect compatibility.",
+                        Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        mods.forEachIndexed { index, mod ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                ReEngineModArtwork(mod.installationMethod, mod.thumbnailPath)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(mod.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${mod.fileCount} files • ${mod.installationMethod.replace('_', ' ')}",
-                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(when {
-                                        mod.installedGameKey == selectedGame?.key -> "Installed • in-game loading unverified"
-                                        mod.installedGameKey != null -> "Installed in ${mod.installedGameName ?: "another game"}"
-                                        mod.compatibilityBlocked -> "Blocked • ${mod.compatibilityReason ?: "requirements not met"}"
-                                        else -> "Not installed • ${mod.compatibilityReason ?: "compatibility unverified"}"
-                                    }, style = MaterialTheme.typography.labelSmall,
-                                        color = if (mod.compatibilityBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Switch(checked = mod.installedGameKey != null && mod.installedGameKey == selectedGame?.key,
-                                    enabled = !busy && selectedGame != null && mod.installableNow && !mod.compatibilityBlocked &&
-                                        (mod.installedGameKey == null || mod.installedGameKey == selectedGame.key),
-                                    onCheckedChange = { onToggle(mod, it) })
-                                IconButton(onClick = { onRemove(mod) }, enabled = !busy && mod.installedGameKey == null) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove mod",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            if (index != mods.lastIndex) Divider(Modifier.padding(start = 63.dp, end = 12.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant)
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        items(shownMods, key = { it.id }) { mod ->
+                            ReEngineModRow(
+                                mod = mod,
+                                busy = busy,
+                                onToggle = { enabled -> onToggle(mod.source, enabled) },
+                                onDelete = { onRemove(mod.source) },
+                            )
                         }
-                        Text("File installation does not confirm in-game loading.",
-                            Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        item {
+                            Text(
+                                "File installation does not confirm in-game loading.",
+                                Modifier.padding(horizontal = 5.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
