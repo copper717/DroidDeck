@@ -252,6 +252,7 @@ private data class ModItem(
     val fileCount: Int,
     val type: String,
     val enabled: Boolean,
+    val toggleAllowed: Boolean,
     val thumbnailPath: String?,
     val source: ReEngineModEntry,
 )
@@ -286,7 +287,7 @@ private fun ReEngineModRow(
         }
         Switch(
             checked = mod.enabled,
-            enabled = !busy && (mod.enabled || (mod.source.installableNow && !mod.source.compatibilityBlocked)),
+            enabled = !busy && mod.toggleAllowed && (mod.enabled || (mod.source.installableNow && !mod.source.compatibilityBlocked)),
             onCheckedChange = onToggle,
         )
         IconButton(onClick = onDelete, enabled = !busy && mod.source.installedGameKey == null) {
@@ -386,6 +387,7 @@ internal fun ReEngineModsPage(
                 fileCount = entry.fileCount,
                 type = entry.installationMethod,
                 enabled = selectedGame != null && entry.installedGameKey == selectedGame.key,
+                toggleAllowed = entry.installedGameKey == null || entry.installedGameKey == selectedGame?.key,
                 thumbnailPath = entry.thumbnailPath,
                 source = entry,
             )
