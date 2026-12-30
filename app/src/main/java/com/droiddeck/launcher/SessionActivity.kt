@@ -204,6 +204,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private var integerScaling by mutableStateOf(false)
     private var gameScaling by mutableStateOf("fit")
+    private var cursorSizePercent by mutableIntStateOf(100)
     private var gameZoom by mutableStateOf(SessionState.gameZoom)
     private var avoidNotch = false
 
