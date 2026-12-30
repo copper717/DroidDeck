@@ -41,6 +41,10 @@ jobs:
             echo "- Target: integration/merge-0.9.1-experimental"
           } > merge-review/REPORT.md
 
+          # Configure an explicit identity so the merge commit can be created on GitHub Actions.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           if git merge --no-commit --no-ff "$UPSTREAM_SHA"; then
             git status --short > merge-review/status.txt
             git diff --cached --stat > merge-review/merge-stat.txt || true
