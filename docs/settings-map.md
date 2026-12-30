@@ -66,6 +66,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Session orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Launcher fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
 | Session fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
+| Game scaling | Settings › Launcher (`droiddeck://settings/launcher`) | display, game, fit, fill, stretch, aspect ratio |
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
