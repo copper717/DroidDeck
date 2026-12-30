@@ -5,8 +5,8 @@ diff --git a/src/gallium/meson.build b/src/gallium/meson.build
  )
  
  gallium_dep = declare_dependency(
--   link_with: libgallium,
-+   link_whole: libgallium,
+-  link_with: libgallium,
++  link_whole: libgallium,
    include_directories: [inc_gallium, inc_configuration],
    sources: [u_format_table_c, u_format_gen_h],
    dependencies: mesa_dep,
