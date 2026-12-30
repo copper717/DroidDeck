@@ -6,7 +6,7 @@ name: Build Venus (Mali)
 on:
   workflow_dispatch:
   push:
-    branches: [test/non-adreno-all]
+    branches: [test/non-adreno-all, integration/merge-0.9.1-buildable]
     paths: ['tools/venus/**', '.github/workflows/build-venus.yml']
 permissions:
   contents: read
