@@ -92,6 +92,16 @@ jobs:
             fi
           fi
 
+          # Keep the experimental branch's existing GitHub Actions workflows.
+          # The connector token cannot create commits that modify workflow files.
+          # Remove upstream workflow changes (including new files), then restore
+          # the exact workflow directory from the pre-merge experimental commit.
+          if [ -d .github/workflows ] || git ls-tree -d --name-only "$LOCAL_SHA" .github/workflows | grep -q .; then
+            git rm -r -f --ignore-unmatch .github/workflows || true
+            git checkout "$LOCAL_SHA" -- .github/workflows
+            git add -A .github/workflows
+          fi
+
           git status --short > merge-review/status.txt
           git diff --cached --stat > merge-review/merge-stat.txt || true
           git diff --name-only --diff-filter=U -z > /tmp/conflicted-paths
