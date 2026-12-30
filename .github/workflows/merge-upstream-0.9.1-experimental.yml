@@ -27,7 +27,7 @@ jobs:
           git fetch --no-tags official "refs/tags/${{ inputs.upstream_ref }}:refs/tags/merge-upstream"
           echo "UPSTREAM_SHA=$(git rev-parse refs/tags/merge-upstream^{commit})" >> "$GITHUB_ENV"
           echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - name: Attempt non-destructive merge
+      - name: Attempt merge and safely combine known conflicts
         id: merge
         shell: bash
         run: |
@@ -41,26 +41,63 @@ jobs:
             echo "- Target: integration/merge-0.9.1-experimental"
           } > merge-review/REPORT.md
 
-          # Configure an explicit identity so the merge commit can be created on GitHub Actions.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           if git merge --no-commit --no-ff "$UPSTREAM_SHA"; then
-            git status --short > merge-review/status.txt
-            git diff --cached --stat > merge-review/merge-stat.txt || true
-            git commit -m "Merge official DroidDeck 0.9.1 into experimental Mod Manager branch"
-            git push origin HEAD:refs/heads/integration/merge-0.9.1-experimental
-            echo "result=merged" >> "$GITHUB_OUTPUT"
-            {
-              echo
-              echo "## Result"
-              echo "Merge completed without textual conflicts and was pushed to the experimental branch."
-              echo "This does not mean the app has passed build or runtime tests."
-            } >> merge-review/REPORT.md
+            echo "Merge had no conflicts."
           else
-            echo "result=conflicts" >> "$GITHUB_OUTPUT"
-            git status --short > merge-review/status.txt || true
-            git diff --name-only --diff-filter=U -z > /tmp/conflicted-paths
+            echo "Merge reported conflicts; applying only the two reviewed, independent combinations."
+            session="app/src/main/java/com/droiddeck/launcher/SessionActivity.kt"
+            tabs="app/src/main/java/com/droiddeck/launcher/ui/NavTabs.kt"
+
+            # SessionActivity: keep the Mod Manager scaling preference and the upstream cursor-size preference.
+            if git diff --name-only --diff-filter=U | grep -Fxq "$session"; then
+              git checkout --ours -- "$session"
+              python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/java/com/droiddeck/launcher/SessionActivity.kt")
+          s = p.read_text()
+          old = '    private var gameScaling by mutableStateOf("fit")'
+          new = old + '\n    private var cursorSizePercent by mutableIntStateOf(100)'
+          if s.count(old) != 1 or "private var cursorSizePercent by mutableIntStateOf(100)" in s:
+              raise SystemExit("Unexpected SessionActivity content; refusing automatic resolution.")
+          p.write_text(s.replace(old, new, 1))
+          PY
+              git add "$session"
+            fi
+
+            # NavTabs: retain the fork's RE Engine Mod Manager tab and upstream's remote-controller tab.
+            if git diff --name-only --diff-filter=U | grep -Fxq "$tabs"; then
+              git checkout --ours -- "$tabs"
+              python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/java/com/droiddeck/launcher/ui/NavTabs.kt")
+          s = p.read_text()
+          replacements = {
+              '    val ALL = listOf("steam", "desktop", "games", "frozen", "downloads", "setup", "updates", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "re-engine-mods", "android-apps", "agent")':
+              '    val ALL = listOf("steam", "desktop", "games", "frozen", "downloads", "setup", "updates", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "remote-controller", "nexus", "re-engine-mods", "android-apps", "agent")',
+              '    val DEFAULT_SHELVED = setOf("frozen", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "re-engine-mods", "agent")':
+              '    val DEFAULT_SHELVED = setOf("frozen", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "remote-controller", "nexus", "re-engine-mods", "agent")',
+              '    private val SHELVED_WHEN_NEW = setOf("frozen", "recomps", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "re-engine-mods", "agent")':
+              '    private val SHELVED_WHEN_NEW = setOf("frozen", "recomps", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "remote-controller", "nexus", "re-engine-mods", "agent")',
+          }
+          for old, new in replacements.items():
+              if s.count(old) != 1:
+                  raise SystemExit("Unexpected NavTabs content; refusing automatic resolution.")
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+              git add "$tabs"
+            fi
+          fi
+
+          git status --short > merge-review/status.txt
+          git diff --cached --stat > merge-review/merge-stat.txt || true
+          git diff --name-only --diff-filter=U -z > /tmp/conflicted-paths
+
+          if [ -s /tmp/conflicted-paths ]; then
+            echo "Unreviewed conflicts remain; aborting without pushing."
             while IFS= read -r -d '' path; do
               safe_name=$(printf '%s' "$path" | sed 's#/#__#g')
               {
@@ -80,16 +117,26 @@ jobs:
             {
               echo
               echo "## Result"
-              echo "Merge stopped because conflicts require manual review."
-              echo "No merge commit was created and nothing was pushed to the experimental branch."
-              echo "The original feature and backup branches were not changed."
+              echo "Unreviewed conflicts remain. No merge commit was created and nothing was pushed."
               echo
-              echo "## Conflicted paths"
+              echo "## Remaining conflicted paths"
               git diff --name-only --diff-filter=U || true
             } >> merge-review/REPORT.md
             git merge --abort
+            echo "result=conflicts" >> "$GITHUB_OUTPUT"
             exit 1
           fi
+
+          git commit -m "Merge official DroidDeck 0.9.1 into experimental Mod Manager branch"
+          git push origin HEAD:refs/heads/integration/merge-0.9.1-experimental
+          echo "result=merged" >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "## Result"
+            echo "Merge completed and pushed to the experimental branch."
+            echo "Reviewed conflict resolution retained both the Mod Manager tab and upstream remote-controller tab, plus both independent SessionActivity settings."
+            echo "This does not mean the app has passed build or runtime tests."
+          } >> merge-review/REPORT.md
       - name: Upload merge report
         if: always()
         uses: actions/upload-artifact@v4
