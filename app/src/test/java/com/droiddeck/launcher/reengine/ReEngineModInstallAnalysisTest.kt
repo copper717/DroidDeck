@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -13,6 +16,8 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class ReEngineModInstallAnalysisTest {
     @Test
     fun detectsNativeLooseFilesForSelectedResidentEvilProfile() {
@@ -30,7 +35,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun installUsesSelectedGameProfileAndReturnsThatAnalysis() {
         val archive = zip("natives/x64/objectroot/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         try {
             val result = ReEngineModInstallEngine.install(
                 archive, gameDir, "profile-mod", "Profile Mod", "Resident Evil 2",
@@ -86,7 +91,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun installAndUninstallRestoresOriginalFile() {
         val archive = zip("natives/x64/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "natives/x64/mod.bin")
         target.parentFile?.mkdirs()
         target.writeText("original")
@@ -104,7 +109,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun conflictExplainsWhichInstalledModOwnsTheFile() {
         val archive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         try {
             ReEngineModInstallEngine.install(archive, gameDir, "first-mod", "First Mod")
             val error = assertThrows(IllegalArgumentException::class.java) {
@@ -123,7 +128,7 @@ class ReEngineModInstallAnalysisTest {
     fun overlappingModIsRejectedWithoutChangingFirstOwnersFiles() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
         try {
             ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
@@ -147,7 +152,7 @@ class ReEngineModInstallAnalysisTest {
     fun overlappingModConflictPreservesOriginalGameFile() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
         target.parentFile?.mkdirs()
         target.writeText("original game file")
@@ -171,7 +176,7 @@ class ReEngineModInstallAnalysisTest {
     fun overlappingModDoesNotOverwriteFileChangedOutsideItsOwnerManifest() {
         val firstArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val secondArchive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "natives/x64/objectroot/scene/system/_masters.scn.19")
         try {
             ReEngineModInstallEngine.install(firstArchive, gameDir, "first-mod", "First Mod")
@@ -229,7 +234,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun installsIntoExistingPathUsingItsActualCase() {
         val archive = zip("natives/x64/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "Natives/X64/Mod.bin")
         target.parentFile?.mkdirs()
         target.writeText("original")
@@ -248,7 +253,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun recoversInterruptedInstallAndAllowsRetry() {
         val archive = zip("natives/x64/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val stateDir = File(gameDir, ".droiddeck-modmanager")
         val target = File(gameDir, "natives/x64/mod.bin")
         val backup = File(stateDir, "backups/retry-mod/natives/x64/mod.bin")
@@ -289,7 +294,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun recoversInterruptedUninstallAndAllowsRetry() {
         val archive = zip("natives/x64/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val stateDir = File(gameDir, ".droiddeck-modmanager")
         val target = File(gameDir, "natives/x64/mod.bin")
         val stage = File(stateDir, "uninstall-stage-test-mod/natives/x64/mod.bin")
@@ -328,7 +333,7 @@ class ReEngineModInstallAnalysisTest {
     @Test
     fun uninstallRefusesToOverwriteFileChangedAfterInstall() {
         val archive = zip("natives/x64/mod.bin")
-        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        val gameDir = gameWithBasePak()
         val target = File(gameDir, "natives/x64/mod.bin")
         try {
             ReEngineModInstallEngine.install(archive, gameDir, "test-mod")
@@ -341,6 +346,37 @@ class ReEngineModInstallAnalysisTest {
         } finally {
             archive.delete()
             gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun refusesNativeModWhenGameBasePakIsMissing() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = Files.createTempDirectory("reengine-game").toFile()
+        try {
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(archive, gameDir, "missing-base")
+            }
+            assertTrue(error.message.orEmpty().contains(ReEngineModPak.BASE))
+            assertFalse(File(gameDir, "natives/x64/mod.bin").exists())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    private fun gameWithBasePak(): File {
+        val dir = Files.createTempDirectory("reengine-game").toFile()
+        val resource = File.createTempFile("reengine-base", ".bin")
+        try {
+            resource.writeText("base resource")
+            ReEngineModPak.write(File(dir, ReEngineModPak.BASE), listOf("natives/x64/base-fixture.bin" to resource))
+            return dir
+        } catch (error: Exception) {
+            dir.deleteRecursively()
+            throw error
+        } finally {
+            resource.delete()
         }
     }
 

@@ -37,6 +37,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Mouse cursor size | Settings › Controller (`droiddeck://settings/controller`) | mouse, cursor, size |
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
+| Game scaling | Settings › Launcher (`droiddeck://settings/launcher`) | display, game, fit, fill, stretch, aspect ratio |
 | Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap, default profile, desktop mode, game mode |
 | Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
 | Trackpad momentum | Settings › Controller (`droiddeck://settings/controller`) | trackpad, trackball, inertia, pointer, mouse, cursor, fling |
@@ -66,7 +67,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Session orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Launcher fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
 | Session fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
-| Game scaling | Settings › Launcher (`droiddeck://settings/launcher`) | display, game, fit, fill, stretch, aspect ratio |
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
