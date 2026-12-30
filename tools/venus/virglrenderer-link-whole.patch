@@ -1,18 +1,25 @@
 diff --git a/src/gallium/meson.build b/src/gallium/meson.build
 --- a/src/gallium/meson.build
 +++ b/src/gallium/meson.build
-@@ -95,4 +95,4 @@ gallium_dep = declare_dependency(
+@@ -104,8 +104,8 @@
+ )
+ 
+ gallium_dep = declare_dependency(
 -   link_with: libgallium,
 +   link_whole: libgallium,
-    include_directories: [inc_gallium, inc_configuration],
-    dependencies: mesa_dep,
- )
+   include_directories: [inc_gallium, inc_configuration],
+   sources: [u_format_table_c, u_format_gen_h],
+   dependencies: mesa_dep,
 diff --git a/src/mesa/meson.build b/src/mesa/meson.build
 --- a/src/mesa/meson.build
 +++ b/src/mesa/meson.build
-@@ -25,4 +25,4 @@ mesa_dep = declare_dependency(
--   link_with: libmesa,
-+   link_whole: libmesa,
-    include_directories: inc_mesa,
-    dependencies: deps_mesa,
+@@ -35,8 +35,8 @@
+   dependencies: deps_mesa,
+ )
+ 
+ mesa_dep = declare_dependency(
+-  link_with: libmesa,
++  link_whole: libmesa,
+   include_directories: inc_mesa,
+   dependencies: deps_mesa,
  )
