@@ -1128,6 +1128,14 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("integerScaling", enabled).apply()
     }
 
+    fun gameScaling(context: Context): String =
+        prefs(context).getString("gameScaling", null)?.takeIf { it in setOf("fit", "fill", "stretch") } ?: "fit"
+
+    fun setGameScaling(context: Context, mode: String) {
+        require(mode in setOf("fit", "fill", "stretch"))
+        prefs(context).edit().putString("gameScaling", mode).apply()
+    }
+
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
     /** Sleep to storage is withdrawn until it is reliable: the setting is hidden and a stored choice has no effect. */
