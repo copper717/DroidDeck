@@ -89,7 +89,7 @@ class NavTabsTest : NavTabsFixture() {
         NavTabs.load(ctx)
         val s = state()
         assertEquals(listOf("steam", "games", "desktop", "components", "setup", "updates", NavTabs.MORE), navigationKeys(s))
-        assertEquals(listOf("frozen", "recomps", "files", "storage", "sync", "decky", "boot-movies", "npu", "remote-controller"), NavTabs.more(s))
+        assertEquals(listOf("frozen", "recomps", "files", "storage", "sync", "decky", "boot-movies", "npu", "remote-controller", "re-engine-mods"), NavTabs.more(s))
         listOf("stores", "downloads", "soundtracks", "android-apps", "agent").forEach { assertEquals(it, TabPlace.HIDDEN, NavTabs.place(s, it)) }
         val prefs = ctx.getSharedPreferences("session", Context.MODE_PRIVATE)
         assertFalse(prefs.contains("gameStoresEnabled"))
@@ -155,7 +155,7 @@ class NavTabsTest : NavTabsFixture() {
 
     @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
         assertFalse("companions" in NavTabs.listed(state()))
-        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "remote-controller"),
+        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "files", "storage", "sync", "decky", "boot-movies", "npu", "companions", "remote-controller", "re-engine-mods"),
             NavTabs.more(dualScreen()))
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
             .putInt("navTabLayout", 3)
