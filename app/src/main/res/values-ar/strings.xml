@@ -2297,6 +2297,7 @@
     <string name="companions_browse">استعراض</string>
     <string name="companions_pick">اختر ملف .ddcompanion من أي مجلد</string>
     <string name="rail_nexus">Nexus Mods</string>
+    <string name="rail_re_engine_mods">مدير المودات</string>
     <string name="nexus_search">ابحث عن تعديلات أو الصق رابط Nexus</string>
     <string name="nexus_finding_games">جارٍ البحث عن ألعابك في Nexus Mods…</string>
     <string name="nexus_no_games">لا توجد أي من ألعابك المثبتة في Nexus Mods.</string>
@@ -4548,6 +4549,9 @@
     <string name="display_integer_scaling">تحجيم صحيح بالأعداد الصحيحة</string>
     <string name="display_integer_scaling_hint">يستخدم أكبر معامل تكبير صحيح يناسب الشاشة. قد يقص الحواف. إذا كان المصدر أكبر من الناتج، فإن التحجيم الكسري يعرض الصورة كاملة. يتم ضبط الدقة بشكل منفصل.</string>
     <string name="display_scaling_integer">عدد صحيح</string>
+    <string name="display_game_scaling">تحجيم الألعاب</string>
+    <string name="display_game_scaling_hint">اختر طريقة ملاءمة الألعاب للشاشة. يُطبّق في الجلسة التالية.</string>
+    <string name="display_scaling_fill">ملء الشاشة (قص الأطراف)</string>
     <string name="display_scaling_fit">ملاءمة</string>
     <string name="drawer_antialiasing">تنعيم الحواف</string>
     <string name="theme_custom">مخصص</string>
