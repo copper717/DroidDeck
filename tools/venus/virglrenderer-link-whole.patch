@@ -1,0 +1,20 @@
+diff --git a/src/gallium/meson.build b/src/gallium/meson.build
+index 0000000..0000000 100644
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -95,7 +95,7 @@ gallium_dep = declare_dependency(
+-   link_with: libgallium,
++   link_whole: libgallium,
+    include_directories: [inc_gallium, inc_configuration],
+    dependencies: mesa_dep,
+ )
+diff --git a/src/mesa/meson.build b/src/mesa/meson.build
+index 0000000..0000000 100644
+--- a/src/mesa/meson.build
++++ b/src/mesa/meson.build
+@@ -25,7 +25,7 @@ mesa_dep = declare_dependency(
+-   link_with: libmesa,
++   link_whole: libmesa,
+    include_directories: inc_mesa,
+    dependencies: deps_mesa,
+ )
