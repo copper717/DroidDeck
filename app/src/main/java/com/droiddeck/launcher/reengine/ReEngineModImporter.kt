@@ -26,10 +26,12 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
         val preview: ReEngineModArchive.Inspection,
     )
 
-    fun import(uri: Uri, catalog: ReEngineModCatalog): ImportResult {
+    fun import(uri: Uri, catalog: ReEngineModCatalog, frameworkOnly: Boolean = false): ImportResult {
         val originalName = queryDisplayName(uri)
         val extension = originalName.substringAfterLast('.', "").lowercase()
         require(extension in setOf("zip", "rar", "7z")) { "Choose a ZIP, RAR or 7z mod archive" }
+
+        require(!frameworkOnly || extension == "zip") { "Choose the official REFramework.zip package." }
 
         archiveDirectory.mkdirs()
         val id = UUID.randomUUID().toString()
@@ -55,7 +57,10 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                 }
             }
 
-            if (extension == "zip") {
+            if (frameworkOnly) {
+                ReEngineFrameworkSupport.prepareNonVrPackage(download, archive)
+                download.delete()
+            } else if (extension == "zip") {
                 require(download.renameTo(archive)) { "Could not store the mod archive" }
             } else {
                 ReEngineModRepack.toZip(download, archive)
@@ -65,12 +70,13 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
             val thumbnail = extractThumbnail(archive, ReEngineModStorage.thumbnailFile(appContext, catalogGameKey, id))
             val compatibility = ReEngineModCompatibility.analyze(preview.files)
             val installation = ReEngineModInstallEngine.analyze(archive, gameName)
-            val title = originalName.substringBeforeLast('.').ifBlank { "RE Engine Mod" }
+            val title = if (frameworkOnly) "REFramework (ARM64EC)" else originalName.substringBeforeLast('.').ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
                 title = title,
                 archiveName = originalName,
                 thumbnailPath = thumbnail?.absolutePath,
+                sourceUrl = if (frameworkOnly) ReEngineFrameworkSupport.RELEASE_URL else null,
                 enabled = false,
                 fileCount = preview.files.size,
                 compatibilityBlocked = compatibility.status == ReEngineModCompatibility.Status.BLOCKED,

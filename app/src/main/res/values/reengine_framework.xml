@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remod_fw_illegal">Previous log: illegal instruction</string>
+    <string name="remod_fw_failed">Previous log: initialization failed</string>
+    <string name="remod_fw_initialized">Last log: initialized · menu not verified</string>
+    <string name="remod_fw_started">Last log: loading started</string>
+    <string name="remod_fw_proxy">DLL detected · runtime not verified</string>
+    <string name="remod_fw_candidate_note">ARM64EC candidate (23 Dec 2026): use only with current/RT game builds. Older non-RT RE2, RE3 and RE7 require a different package. Disable any existing REFramework mod first; only dinput8.dll is imported. Test the menu before adding plugins.</string>
+    <string name="remod_fw_download">Open official release</string>
+    <string name="remod_fw_import">Import ARM64EC candidate ZIP</string>
+    <string name="remod_fw_refresh">Refresh diagnostics</string>
+</resources>

@@ -16,6 +16,11 @@ class GameEnvironmentTest {
         assertEquals(config, GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b"))
     }
 
+    @Test fun frameworkOverridePreservesExplicitGroupedAndCaseInsensitiveDllNames() {
+        val config = GameEnvironment.Config(games = mapOf("42" to mapOf("WINEDLLOVERRIDES" to "version,*DINPUT8.DLL=b")))
+        assertEquals(config, GameEnvironment.withDllOverride(config, "42", "dinput8", "n,b"))
+    }
+
     @Test fun explicitGameRemovalOfDllOverridesIsPreserved() {
         val config = GameEnvironment.Config(
             shared = mapOf("WINEDLLOVERRIDES" to "winmm=n,b"),

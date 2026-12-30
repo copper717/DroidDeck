@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.droiddeck.launcher.reengine.ReEngineFrameworkSupport
 import com.droiddeck.launcher.reengine.ReEngineInstalledGame
 import com.droiddeck.launcher.reengine.ReEngineInstalledGames
 import com.droiddeck.launcher.reengine.ReEngineModCatalog
@@ -122,7 +125,8 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     var selectedGameKey by rememberSaveable { mutableStateOf("") }
     var scanningGames by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var frameworkPicker by rememberSaveable { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(context) {
@@ -165,6 +169,8 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     val locked = busy || picking || scanningGames || catalogLoading
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         picking = false
+        val frameworkOnly = frameworkPicker
+        frameworkPicker = false
         if (uri != null && !busy && catalog != null) {
             busy = true
             errorMessage = null
@@ -173,7 +179,7 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                     runCatching {
                         val gameImporter = importer ?: error("Select an installed game before importing a mod.")
                         val gameCatalog = catalog ?: error("The selected game's mod library is unavailable.")
-                        gameImporter.import(uri, gameCatalog)
+                        gameImporter.import(uri, gameCatalog, frameworkOnly)
                     }
                 }
                 result.onSuccess { mods = catalog?.all().orEmpty() }
@@ -210,10 +216,24 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         },
         onImportZip = {
             if (activeGame != null && catalog != null && !locked) {
+                frameworkPicker = false
                 picking = true
                 try {
                     picker.launch(arrayOf("application/zip", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed", "application/octet-stream", "*/*"))
                 } catch (error: Exception) {
+                    picking = false
+                    errorMessage = error.message ?: "Could not open the archive picker."
+                }
+            }
+        },
+        onImportFramework = {
+            if (activeGame != null && catalog != null && !locked) {
+                frameworkPicker = true
+                picking = true
+                try {
+                    picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                } catch (error: Exception) {
+                    frameworkPicker = false
                     picking = false
                     errorMessage = error.message ?: "Could not open the archive picker."
                 }
@@ -405,6 +425,7 @@ internal fun ReEngineModsPage(
     onSelectGame: (ReEngineInstalledGame) -> Unit,
     onRefreshGames: () -> Unit,
     onImportZip: () -> Unit,
+    onImportFramework: () -> Unit = {},
     onToggle: (ReEngineModEntry, Boolean) -> Unit,
     onRemove: (ReEngineModEntry) -> Unit,
     modifier: Modifier = Modifier,
@@ -416,7 +437,10 @@ internal fun ReEngineModsPage(
     var gameQuery by remember { mutableStateOf("") }
     var browseFolder by remember(selectedGame?.key) { mutableStateOf(selectedGame?.folder) }
     var entries by remember(selectedGame?.key) { mutableStateOf<List<File>>(emptyList()) }
-    var logs by remember(selectedGame?.key) { mutableStateOf<List<File>>(emptyList()) }
+    val context = LocalContext.current
+    var frameworkReport by remember(selectedGame?.key) { mutableStateOf<ReEngineFrameworkSupport.Report?>(null) }
+    var frameworkRefresh by remember(selectedGame?.key) { mutableStateOf(0) }
+    val logs = frameworkReport?.logs.orEmpty()
     var openedLog by remember(selectedGame?.key) { mutableStateOf<File?>(null) }
     var logText by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
     var loading by remember(selectedGame?.key, tab) { mutableStateOf(false) }
@@ -439,23 +463,10 @@ internal fun ReEngineModsPage(
         }
     }
 
-    LaunchedEffect(selectedGame?.key, tab) {
+    LaunchedEffect(selectedGame?.key, mods, tab, frameworkRefresh) {
         val game = selectedGame ?: return@LaunchedEffect
-        if (tab == 2) {
-            loading = true
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val folder = File(game.folder, "reframework")
-                    val found = linkedSetOf<File>()
-                    val logsDir = File(folder, "logs")
-                    if (logsDir.isDirectory) logsDir.listFiles()?.filter { it.isFile && it.extension.lowercase() in setOf("log", "txt") }?.let(found::addAll)
-                    if (folder.isDirectory) folder.listFiles()?.filter { it.isFile && (it.name.contains("log", true) || it.extension.equals("log", true)) }?.let(found::addAll)
-                    found.sortedByDescending { it.lastModified() }
-                }
-            }
-            result.onSuccess { logs = it }.onFailure { localError = it.message }
-            loading = false
-        }
+        val result = withContext(Dispatchers.IO) { runCatching { ReEngineFrameworkSupport.inspect(game.folder) } }
+        result.onSuccess { frameworkReport = it }.onFailure { localError = it.message }
     }
 
     LaunchedEffect(openedLog) {
@@ -466,9 +477,8 @@ internal fun ReEngineModsPage(
             loading = true
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    require(file.isFile) { "Log file no longer exists." }
-                    require(file.length() <= 2L * 1024L * 1024L) { "Log exceeds the 2 MB viewer limit." }
-                    file.bufferedReader().use { it.readLines().takeLast(500).joinToString("\n") }
+                    val game = selectedGame ?: error("Select an installed game.")
+                    ReEngineFrameworkSupport.readTail(game.folder, file)
                 }
             }
             result.onSuccess { logText = it }.onFailure { logText = it.message ?: "Could not read log." }
@@ -476,13 +486,6 @@ internal fun ReEngineModsPage(
         }
     }
 
-    var frameworkFiles by remember(selectedGame?.key) { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
-    LaunchedEffect(selectedGame?.key, mods, tab) {
-        val game = selectedGame ?: return@LaunchedEffect
-        frameworkFiles = withContext(Dispatchers.IO) {
-            File(game.folder, "dinput8.dll").isFile to File(game.folder, "reframework").isDirectory
-        }
-    }
     val uiMods = remember(mods, selectedGame?.key) {
         mods.map { entry ->
             ModItem(
@@ -503,11 +506,16 @@ internal fun ReEngineModsPage(
     }
     val colors = MaterialTheme.colorScheme
     val gameLabel = selectedGame?.name ?: stringResource(R.string.remod_select_game)
-    val fwLabel = when (frameworkFiles) {
-        true to true -> stringResource(R.string.remod_framework_detected)
-        false to true, true to false -> stringResource(R.string.remod_framework_partial)
-        false to false -> stringResource(R.string.remod_framework_missing)
-        else -> stringResource(R.string.remod_framework_checking)
+    val fwLabel = when {
+        frameworkReport == null -> stringResource(R.string.remod_framework_checking)
+        frameworkReport?.proxyPresent != true -> stringResource(R.string.remod_framework_missing)
+        else -> stringResource(when (frameworkReport?.evidence) {
+            ReEngineFrameworkSupport.Evidence.ILLEGAL_INSTRUCTION -> R.string.remod_fw_illegal
+            ReEngineFrameworkSupport.Evidence.INIT_FAILURE -> R.string.remod_fw_failed
+            ReEngineFrameworkSupport.Evidence.INITIALIZED -> R.string.remod_fw_initialized
+            ReEngineFrameworkSupport.Evidence.STARTED -> R.string.remod_fw_started
+            else -> R.string.remod_fw_proxy
+        })
     }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
@@ -671,12 +679,19 @@ internal fun ReEngineModsPage(
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text("REFramework status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(when {
-                                    frameworkFiles == (true to true) -> "Files detected • runtime loading is not confirmed"
-                                    frameworkFiles?.first == true -> "dinput8.dll detected • reframework folder not found"
-                                    frameworkFiles?.second == true -> "reframework folder detected • dinput8.dll not found"
-                                    else -> "REFramework files not detected in this game folder"
-                                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(fwLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                frameworkReport?.commit?.let { Text("Commit: " + it, style = MaterialTheme.typography.labelSmall) }
+                                Text(stringResource(R.string.remod_fw_candidate_note), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ReEngineFrameworkSupport.RELEASE_URL)))
+                                    }.onFailure { localError = it.message }
+                                }) { Text(stringResource(R.string.remod_fw_download)) }
+                                Button(onClick = onImportFramework, enabled = !busy && catalogReady) {
+                                    Text(stringResource(R.string.remod_fw_import))
+                                }
+                                TextButton(onClick = { frameworkRefresh++ }) { Text(stringResource(R.string.remod_fw_refresh)) }
                                 Text("Game root: ${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -685,9 +700,7 @@ internal fun ReEngineModsPage(
                                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             when {
                                 loading -> Text("Searching REFramework logs…", Modifier.padding(14.dp))
-                                frameworkFiles?.second != true -> Text("The reframework folder does not exist yet.", Modifier.padding(14.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                logs.isEmpty() -> Text("No .log or .txt files found in reframework or reframework/logs.",
+                                logs.isEmpty() -> Text("No REFramework logs found in the game root or its reframework folder.",
                                     Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 else -> logs.forEach { file ->
                                     Row(Modifier.fillMaxWidth().clickable { openedLog = file }
@@ -704,7 +717,7 @@ internal fun ReEngineModsPage(
                                     Divider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
                             }
-                            Text("Logs open read-only. The viewer shows the latest 500 lines and limits files to 2 MB.",
+                            Text("Logs are read-only. The viewer shows up to 500 lines from the last 256 KiB.",
                                 Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

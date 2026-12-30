@@ -125,7 +125,11 @@ object GameEnvironment {
         // A null game value is an intentional tombstone: do not re-enable the shared override.
         if (hasGameValue && current == null) return config
         val entries = current.orEmpty().split(';').filter(String::isNotBlank).toMutableList()
-        val existing = entries.firstOrNull { it.substringBefore('=') == dll }
+        fun module(name: String) = name.trim().lowercase(java.util.Locale.ROOT).removePrefix("*").removeSuffix(".dll")
+        val wanted = module(dll)
+        val existing = entries.firstOrNull { entry ->
+            entry.substringBefore('=').split(',').any { module(it) == wanted }
+        }
         if (existing != null) return config
         entries += "$dll=$value"
         return withScopeValue(config, scope, "WINEDLLOVERRIDES", entries.joinToString(";"))

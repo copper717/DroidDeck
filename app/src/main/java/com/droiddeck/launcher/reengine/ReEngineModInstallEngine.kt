@@ -63,6 +63,7 @@ internal object ReEngineModInstallEngine {
             hasWindowsLoader -> "Contains Windows loader or patcher files other than REFramework's dinput8.dll. Nothing is installed."
             hasUnsupportedLoader -> "Needs a loader that is not supported. Nothing is installed."
             method == Method.UNKNOWN -> "No supported RE Engine layout was found. Nothing is installed."
+            hasFrameworkLayout && !hasNative && !hasPak -> "REFramework files use Proton’s native DLL override. Copying does not prove initialization or menu stability."
             else -> "Native files are installed loose after matching original PAK entries are invalidated; supplied PAK files are added as patch archives. Copying does not prove in-game loading."
         }
         return Analysis(method, paths, explanation, supported, requirements, profile)
