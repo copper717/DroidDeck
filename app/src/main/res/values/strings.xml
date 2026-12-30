@@ -2833,6 +2833,7 @@
     <string name="companions_browse">Browse</string>
     <string name="companions_pick">Choose a .ddcompanion file from any folder</string>
     <string name="rail_nexus">Nexus Mods</string>
+    <string name="rail_re_engine_mods">Mod Manager</string>
     <string name="nexus_search">Search mods or paste a Nexus link</string>
     <string name="nexus_finding_games">Finding your games on Nexus Mods…</string>
     <string name="nexus_no_games">None of your installed games are on Nexus Mods.</string>
@@ -3373,6 +3374,9 @@
     <string name="frame_gen_use_global">Use global setting</string>
     <string name="display_integer_scaling">Integer scaling</string>
     <string name="display_integer_scaling_hint">Uses the largest whole-number scale that fits. May crop screen edges. If the source is larger than the output, fractional scaling fits the full image. Resolution is configured separately.</string>
+    <string name="display_game_scaling">Game scaling</string>
+    <string name="display_game_scaling_hint">Choose how games are scaled to the display. Applies to the next session.</string>
+    <string name="display_scaling_fill">Fill (crop edges)</string>
     <string name="display_scaling_fit">Fit</string>
     <string name="display_filter">Scaling filter</string>
     <string name="display_filter_hint">Shared by Steam and Desktop.</string>
