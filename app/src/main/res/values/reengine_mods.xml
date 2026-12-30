@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remod_verified">Installed · verified</string>
+    <string name="remod_unverified">Installed · unverified</string>
+    <string name="remod_review">Review compatibility</string>
+    <string name="remod_disabled">Not installed</string>
+    <string name="remod_file_count">%1$d files</string>
+    <string name="remod_options">Mod options</string>
+    <string name="remod_details">Details</string>
+    <string name="remod_close">Close</string>
+    <string name="remod_delete_confirm">Remove the imported archive from this game’s mod library?</string>
+    <string name="remod_select_game">Select game</string>
+    <string name="remod_framework_detected">Files detected · unverified</string>
+    <string name="remod_framework_partial">Partial installation</string>
+    <string name="remod_framework_missing">Not detected</string>
+    <string name="remod_framework_checking">Checking…</string>
+    <string name="remod_refresh">Refresh installed games</string>
+    <string name="remod_search_games">Search installed games</string>
+    <string name="remod_no_games">No installed games found</string>
+    <string name="remod_mods">Mods</string>
+    <string name="remod_files">Game files</string>
+    <string name="remod_framework">Framework</string>
+    <string name="remod_search">Search mods</string>
+    <string name="remod_import">Import</string>
+    <string name="remod_all">All %1$d</string>
+    <string name="remod_installed">On %1$d</string>
+    <string name="remod_inactive">Off %1$d</string>
+    <string name="remod_loading">Working…</string>
+    <string name="remod_no_matches">No matching mods</string>
+    <string name="remod_empty">Import a ZIP, RAR or 7z archive to add a mod.</string>
+    <string name="remod_summary">%1$d of %2$d mods installed</string>
+</resources>

@@ -1,5 +1,23 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.stringResource
+import com.droiddeck.launcher.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -17,26 +35,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,19 +97,15 @@ private fun ReEngineModArtwork(installationMethod: String, thumbnailPath: String
     }
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
-            .size(width = 36.dp, height = 40.dp)
+            .size(44.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (!thumbnailPath.isNullOrBlank() && File(thumbnailPath).isFile) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(23.dp))
+        if (!thumbnailPath.isNullOrBlank()) {
             AsyncImage(model = File(thumbnailPath), contentDescription = "Mod preview", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.size(23.dp),
-        )
+        }
     }
 }
 
@@ -111,9 +119,10 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var mods by remember { mutableStateOf(emptyList<ReEngineModEntry>()) }
     var installedGames by remember { mutableStateOf(emptyList<ReEngineInstalledGame>()) }
-    var selectedGameKey by remember { mutableStateOf("") }
+    var selectedGameKey by rememberSaveable { mutableStateOf("") }
     var scanningGames by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(context) {
@@ -129,18 +138,34 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
     }
 
     val activeGame = installedGames.firstOrNull { it.key == selectedGameKey }
-    val catalog = remember(context, activeGame?.key) {
-        activeGame?.let { game ->
-            ReEngineModCatalog(ReEngineModStorage.catalogFile(context, game.key)).apply { load() }
-        }
-    }
+    var reloadCatalog by remember(context) { mutableStateOf(0) }
+    var attemptedCatalogKey by remember(context) { mutableStateOf<String?>(null) }
+    var loadedCatalog by remember(context) { mutableStateOf<Pair<String, ReEngineModCatalog>?>(null) }
+    val catalog = loadedCatalog?.takeIf { it.first == activeGame?.key }?.second
     val importer = remember(context, activeGame?.key) {
         activeGame?.let { ReEngineModImporter(context, it.key, it.name) }
     }
-    LaunchedEffect(catalog) { mods = catalog?.all().orEmpty() }
-
+    LaunchedEffect(context, activeGame?.key, reloadCatalog) {
+        val game = activeGame
+        attemptedCatalogKey = null
+        loadedCatalog = null
+        mods = emptyList()
+        if (game != null) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ReEngineModCatalog(ReEngineModStorage.catalogFile(context, game.key)).apply { load() } }
+            }
+            result.onSuccess {
+                mods = it.all()
+                loadedCatalog = game.key to it
+            }.onFailure { errorMessage = it.message ?: "Could not load the mod library." }
+            attemptedCatalogKey = game.key
+        }
+    }
+    val catalogLoading = activeGame != null && catalog == null && attemptedCatalogKey != activeGame.key
+    val locked = busy || picking || scanningGames || catalogLoading
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !busy) {
+        picking = false
+        if (uri != null && !busy && catalog != null) {
             busy = true
             errorMessage = null
             scope.launch {
@@ -161,12 +186,17 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
         installedGames = installedGames,
         selectedGame = activeGame,
         scanningGames = scanningGames,
-        mods = mods,
-        busy = busy,
+        mods = if (catalog != null) mods else emptyList(),
+        busy = locked,
+        catalogReady = catalog != null,
         errorMessage = errorMessage,
-        onSelectGame = { selectedGameKey = it.key },
+        onSelectGame = { if (!locked) {
+            if (selectedGameKey == it.key && catalog == null) reloadCatalog++
+            selectedGameKey = it.key
+            errorMessage = null
+        } },
         onRefreshGames = {
-            if (!scanningGames) {
+            if (!locked) {
                 scanningGames = true
                 scope.launch {
                     val result = withContext(Dispatchers.IO) { runCatching { ReEngineInstalledGames.scan(context) } }
@@ -179,9 +209,18 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
             }
         },
         onImportZip = {
-            if (activeGame != null && !busy) picker.launch(arrayOf("application/zip", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed", "application/octet-stream", "*/*"))
+            if (activeGame != null && catalog != null && !locked) {
+                picking = true
+                try {
+                    picker.launch(arrayOf("application/zip", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed", "application/octet-stream", "*/*"))
+                } catch (error: Exception) {
+                    picking = false
+                    errorMessage = error.message ?: "Could not open the archive picker."
+                }
+            }
         },
-        onToggle = { mod, enabled ->
+        onToggle = toggle@{ mod, enabled ->
+            if (locked || catalog == null) return@toggle
             busy = true
             errorMessage = null
             scope.launch {
@@ -221,18 +260,20 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 busy = false
             }
         },
-        onRemove = { mod ->
+        onRemove = remove@{ mod ->
+            if (locked || catalog == null) return@remove
             busy = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val gameCatalog = catalog ?: error("Select an installed game first.")
                         val game = activeGame ?: error("Select an installed game first.")
+                        check(gameCatalog.get(mod.id)?.installedGameKey == null) { "Disable the mod before removing it." }
                         val removed = gameCatalog.remove(mod.id)
                         try {
                             gameCatalog.save()
                             ReEngineModStorage.archiveFile(context, game.key, mod.id).delete()
-                        ReEngineModStorage.thumbnailFile(context, game.key, mod.id).delete()
+                            ReEngineModStorage.thumbnailFile(context, game.key, mod.id).delete()
                         } catch (error: Exception) {
                             removed?.let(gameCatalog::put)
                             throw error
@@ -259,6 +300,24 @@ private data class ModItem(
     val source: ReEngineModEntry,
 )
 
+internal fun reEngineModMatches(entry: ReEngineModEntry, gameKey: String?, filter: Int, query: String): Boolean {
+    val installed = gameKey != null && entry.installedGameKey == gameKey
+    val term = query.trim()
+    return (filter == 0 || (filter == 1 && installed) || (filter == 2 && !installed)) &&
+        (term.isEmpty() || entry.title.contains(term, ignoreCase = true) || entry.archiveName.contains(term, ignoreCase = true))
+}
+
+@Composable
+private fun ReEngineGameArtwork(game: ReEngineInstalledGame?, modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        game?.artwork?.let {
+            AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
 @Composable
 private fun ReEngineModRow(
     mod: ModItem,
@@ -266,37 +325,72 @@ private fun ReEngineModRow(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
+    var menu by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val status = when {
+        mod.enabled && mod.source.installationVerified -> stringResource(R.string.remod_verified)
+        mod.enabled -> stringResource(R.string.remod_unverified)
+        mod.source.compatibilityBlocked || !mod.source.installableNow -> stringResource(R.string.remod_review)
+        else -> stringResource(R.string.remod_disabled)
+    }
     Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .heightIn(min = 54.dp)
-            .padding(start = 6.dp, top = 3.dp, bottom = 3.dp, end = 1.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(colors.surface).heightIn(min = 62.dp).padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ReEngineModArtwork(mod.type, mod.thumbnailPath)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(mod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        Column(Modifier.weight(1f).clickable { details = true }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(mod.name, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(status, style = MaterialTheme.typography.labelSmall,
+                color = if (mod.enabled) colors.primary else colors.onSurfaceVariant, maxLines = 1)
+            Text(stringResource(R.string.remod_file_count, mod.fileCount) + " · " + mod.type.replace('_', ' '),
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                (if (mod.enabled) "● Installed • unverified" else "○ Not installed") +
-                    " · " + mod.fileCount + " files · " + mod.type.replace('_', ' '),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (mod.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
         }
         Switch(
             checked = mod.enabled,
             enabled = !busy && mod.toggleAllowed && (mod.enabled || (mod.source.installableNow && !mod.source.compatibilityBlocked)),
             onCheckedChange = onToggle,
         )
-        IconButton(onClick = onDelete, enabled = !busy && mod.source.installedGameKey == null) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete " + mod.name,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            IconButton(onClick = { menu = true }, enabled = !busy) {
+                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.remod_options), tint = colors.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.remod_details)) }, onClick = { menu = false; details = true })
+                DropdownMenuItem(text = { Text(stringResource(R.string.common_delete)) },
+                    enabled = mod.source.installedGameKey == null,
+                    onClick = { menu = false; confirmDelete = true })
+            }
         }
     }
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text(mod.name, color = colors.onSurface) },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(status, color = colors.primary)
+                Text(mod.source.archiveName, color = colors.onSurface)
+                Text(stringResource(R.string.remod_file_count, mod.fileCount) + " · " + mod.type.replace('_', ' '))
+                mod.source.sourceUrl?.let { Text(it) }
+                mod.source.compatibilityReason?.let { Text(it, color = colors.error) }
+                mod.source.installationExplanation?.let { Text(it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.remod_close)) } },
+    )
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text(stringResource(R.string.common_delete_named, mod.name)) },
+        text = { Text(stringResource(R.string.remod_delete_confirm)) },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }, enabled = !busy) { Text(stringResource(R.string.common_delete)) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }
 
 @Composable
@@ -306,6 +400,7 @@ internal fun ReEngineModsPage(
     scanningGames: Boolean,
     mods: List<ReEngineModEntry>,
     busy: Boolean,
+    catalogReady: Boolean = true,
     errorMessage: String?,
     onSelectGame: (ReEngineInstalledGame) -> Unit,
     onRefreshGames: () -> Unit,
@@ -316,14 +411,16 @@ internal fun ReEngineModsPage(
 ) {
     var gameMenuExpanded by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
-    var onlyEnabled by remember(selectedGame?.key) { mutableStateOf(false) }
+    var filter by remember(selectedGame?.key) { mutableStateOf(0) }
+    var query by remember(selectedGame?.key) { mutableStateOf("") }
+    var gameQuery by remember { mutableStateOf("") }
     var browseFolder by remember(selectedGame?.key) { mutableStateOf(selectedGame?.folder) }
-    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
-    var logs by remember { mutableStateOf<List<File>>(emptyList()) }
-    var openedLog by remember { mutableStateOf<File?>(null) }
-    var logText by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var entries by remember(selectedGame?.key) { mutableStateOf<List<File>>(emptyList()) }
+    var logs by remember(selectedGame?.key) { mutableStateOf<List<File>>(emptyList()) }
+    var openedLog by remember(selectedGame?.key) { mutableStateOf<File?>(null) }
+    var logText by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
+    var loading by remember(selectedGame?.key, tab) { mutableStateOf(false) }
+    var localError by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedGame?.key, browseFolder, tab) {
         val game = selectedGame ?: return@LaunchedEffect
@@ -379,8 +476,13 @@ internal fun ReEngineModsPage(
         }
     }
 
-    val frameworkDir = selectedGame?.let { File(it.folder, "reframework") }
-    val proxyDll = selectedGame?.let { File(it.folder, "dinput8.dll") }
+    var frameworkFiles by remember(selectedGame?.key) { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    LaunchedEffect(selectedGame?.key, mods, tab) {
+        val game = selectedGame ?: return@LaunchedEffect
+        frameworkFiles = withContext(Dispatchers.IO) {
+            File(game.folder, "dinput8.dll").isFile to File(game.folder, "reframework").isDirectory
+        }
+    }
     val uiMods = remember(mods, selectedGame?.key) {
         mods.map { entry ->
             ModItem(
@@ -396,191 +498,216 @@ internal fun ReEngineModsPage(
         }
     }
     val enabledCount = uiMods.count { it.enabled }
-    val shownMods = if (onlyEnabled) uiMods.filter { it.enabled } else uiMods
+    val shownMods = remember(uiMods, selectedGame?.key, filter, query) {
+        uiMods.filter { mod -> reEngineModMatches(mod.source, selectedGame?.key, filter, query) }
+    }
+    val colors = MaterialTheme.colorScheme
+    val gameLabel = selectedGame?.name ?: stringResource(R.string.remod_select_game)
+    val fwLabel = when (frameworkFiles) {
+        true to true -> stringResource(R.string.remod_framework_detected)
+        false to true, true to false -> stringResource(R.string.remod_framework_partial)
+        false to false -> stringResource(R.string.remod_framework_missing)
+        else -> stringResource(R.string.remod_framework_checking)
+    }
 
-    Column(modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Mod Manager", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    selectedGame?.name ?: if (scanningGames) "Finding installed games…" else "No installed game folder found",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            androidx.compose.foundation.layout.Box {
-                TextButton(onClick = { gameMenuExpanded = true }, enabled = installedGames.isNotEmpty() && !scanningGames) { Text("Change game") }
-                DropdownMenu(expanded = gameMenuExpanded, onDismissRequest = { gameMenuExpanded = false }) {
-                    installedGames.forEach { game ->
-                        DropdownMenuItem(
-                            text = { Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            onClick = { onSelectGame(game); browseFolder = game.folder; openedLog = null; gameMenuExpanded = false },
-                        )
+    CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+        Column(modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ReEngineGameArtwork(selectedGame, Modifier.size(width = 48.dp, height = 62.dp))
+                Column(Modifier.weight(1f).clickable(enabled = !busy) { gameQuery = ""; gameMenuExpanded = true }) {
+                    Text(stringResource(R.string.rail_re_engine_mods), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(gameLabel, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+                            color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.remod_select_game),
+                            tint = colors.primary, modifier = Modifier.size(20.dp))
                     }
                 }
-            }
-            IconButton(onClick = onRefreshGames, enabled = !scanningGames) {
-                Icon(Icons.Outlined.Folder, contentDescription = "Refresh games")
-            }
-        }
-        TabRow(selectedTabIndex = tab) {
-            listOf("Mods", "Game files", "REFramework").forEachIndexed { index, name ->
-                Tab(selected = tab == index, onClick = { tab = index; openedLog = null; localError = null },
-                    text = { Text(name, maxLines = 1, style = MaterialTheme.typography.labelLarge) })
-            }
-        }
-        (errorMessage ?: localError)?.let {
-            Text(it, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-
-        when (tab) {
-            0 -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChip(
-                        selected = !onlyEnabled,
-                        onClick = { onlyEnabled = false },
-                        label = { Text("All " + uiMods.size, style = MaterialTheme.typography.labelSmall) },
-                    )
-                    FilterChip(
-                        selected = onlyEnabled,
-                        onClick = { onlyEnabled = true },
-                        label = { Text("Installed " + enabledCount, style = MaterialTheme.typography.labelSmall) },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(
-                        onClick = onImportZip,
-                        enabled = !busy && selectedGame != null,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (busy) "Working…" else "Import")
-                    }
-                }
-                if (shownMods.isEmpty()) {
-                    Text(
-                        if (onlyEnabled) "No installed mods for this game."
-                        else "No mods imported. Import a ZIP, RAR or 7z archive to inspect compatibility.",
-                        Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    androidx.compose.foundation.lazy.LazyColumn(
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        items(shownMods, key = { it.id }) { mod ->
-                            ReEngineModRow(
-                                mod = mod,
-                                busy = busy,
-                                onToggle = { enabled -> onToggle(mod.source, enabled) },
-                                onDelete = { onRemove(mod.source) },
-                            )
-                        }
-                    }
+                IconButton(onClick = onRefreshGames, enabled = !busy && !scanningGames) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.remod_refresh), tint = colors.onSurface)
                 }
             }
-            1 -> {
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            val parent = browseFolder?.parentFile
-                            val root = selectedGame?.folder
-                            if (parent != null && root != null && (parent.canonicalFile == root.canonicalFile ||
-                                    parent.canonicalFile.toPath().startsWith(root.canonicalFile.toPath()))) browseFolder = parent
-                        }, enabled = selectedGame != null && browseFolder != selectedGame.folder) { Text("Up") }
-                        Text(browseFolder?.let { runCatching { it.relativeTo(selectedGame!!.folder).path.ifBlank { "/" } }.getOrNull() } ?: "/",
-                            Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    when {
-                        selectedGame == null -> Text("Select an installed game.", Modifier.padding(16.dp))
-                        loading -> Text("Reading game folder…", Modifier.padding(16.dp))
-                        entries.isEmpty() -> Text("This folder is empty or cannot be listed.", Modifier.padding(16.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                            entries.forEach { entry ->
-                                Row(Modifier.fillMaxWidth().then(if (entry.isDirectory) Modifier.clickable { browseFolder = entry } else Modifier)
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Code,
-                                        contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (gameMenuExpanded) AlertDialog(
+                onDismissRequest = { gameMenuExpanded = false },
+                title = { Text(stringResource(R.string.remod_select_game)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = gameQuery, onValueChange = { gameQuery = it }, singleLine = true,
+                            placeholder = { Text(stringResource(R.string.remod_search_games)) }, modifier = Modifier.fillMaxWidth())
+                        LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                            items(installedGames.filter { it.name.contains(gameQuery.trim(), true) }, key = { it.key }) { game ->
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(if (game.key == selectedGame?.key) colors.surfaceVariant else colors.surface)
+                                    .clickable(enabled = !busy) {
+                                        onSelectGame(game); tab = 0; gameMenuExpanded = false
+                                    }.padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ReEngineGameArtwork(game, Modifier.size(width = 36.dp, height = 48.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(if (entry.isDirectory) "Folder" else "${entry.length()} bytes",
-                                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(game.name, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(game.source, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
-                                Divider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
+                        if (installedGames.isEmpty()) Text(stringResource(R.string.remod_no_games))
                     }
+                },
+                confirmButton = { TextButton(onClick = { gameMenuExpanded = false }) { Text(stringResource(R.string.remod_close)) } },
+            )
+            TabRow(selectedTabIndex = tab, containerColor = colors.surface, contentColor = colors.primary) {
+                listOf(R.string.remod_mods, R.string.remod_files, R.string.remod_framework).forEachIndexed { index, label ->
+                    Tab(selected = tab == index, onClick = { tab = index; openedLog = null; localError = null },
+                        text = { Text(stringResource(label), maxLines = 1, style = MaterialTheme.typography.labelMedium,
+                            overflow = TextOverflow.Ellipsis, color = if (tab == index) colors.primary else colors.onSurfaceVariant) })
                 }
             }
-            else -> {
-                if (selectedGame == null) {
-                    Text("Select an installed game to inspect REFramework.", Modifier.padding(16.dp))
-                } else if (openedLog != null) {
+            (errorMessage ?: localError)?.let {
+                Text(it, Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.error)
+            }
+            when (tab) {
+                0 -> {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                            placeholder = { Text(stringResource(R.string.remod_search)) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            modifier = Modifier.weight(1f))
+                        Button(onClick = onImportZip, enabled = !busy && catalogReady && selectedGame != null,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(stringResource(R.string.remod_import))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            stringResource(R.string.remod_all, uiMods.size),
+                            stringResource(R.string.remod_installed, enabledCount),
+                            stringResource(R.string.remod_inactive, uiMods.size - enabledCount),
+                        ).forEachIndexed { index, label ->
+                            FilterChip(selected = filter == index, onClick = { filter = index },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f),
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary))
+                        }
+                    }
+                    if (selectedGame != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceVariant).clickable { tab = 2 }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = colors.primary)
+                        Text("REFramework", color = colors.onSurface, style = MaterialTheme.typography.labelMedium)
+                        Text(fwLabel, Modifier.weight(1f), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (shownMods.isEmpty()) Text(
+                        stringResource(if (busy) R.string.remod_loading else if (query.isNotBlank() || filter != 0) R.string.remod_no_matches else R.string.remod_empty),
+                        Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    else LazyVerticalGrid(columns = GridCells.Adaptive(310.dp), modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        gridItems(shownMods, key = { it.id }) { mod ->
+                            ReEngineModRow(mod, busy || !catalogReady, { onToggle(mod.source, it) }, { onRemove(mod.source) })
+                        }
+                    }
+                    Text(stringResource(R.string.remod_summary, enabledCount, uiMods.size), Modifier.padding(vertical = 6.dp),
+                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                }
+                1 -> {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { openedLog = null }) { Text("Back to logs") }
-                            Text(openedLog?.name.orEmpty(), Modifier.weight(1f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                            TextButton(onClick = {
+                                val parent = browseFolder?.parentFile
+                                val root = selectedGame?.folder
+                                if (parent != null && root != null && (parent.canonicalFile == root.canonicalFile ||
+                                        parent.canonicalFile.toPath().startsWith(root.canonicalFile.toPath()))) browseFolder = parent
+                            }, enabled = selectedGame != null && browseFolder != selectedGame.folder) { Text("Up") }
+                            Text(browseFolder?.let { runCatching { it.relativeTo(selectedGame!!.folder).path.ifBlank { "/" } }.getOrNull() } ?: "/",
+                                Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(logText ?: if (loading) "Reading log…" else "No log content.",
-                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("REFramework status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(when {
-                                proxyDll?.isFile == true && frameworkDir?.isDirectory == true -> "Files detected • runtime loading is not confirmed"
-                                proxyDll?.isFile == true -> "dinput8.dll detected • reframework folder not found"
-                                frameworkDir?.isDirectory == true -> "reframework folder detected • dinput8.dll not found"
-                                else -> "REFramework files not detected in this game folder"
-                            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Game root: ${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Divider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Text("Log files", Modifier.padding(start = 14.dp, top = 12.dp, bottom = 6.dp),
-                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         when {
-                            loading -> Text("Searching REFramework logs…", Modifier.padding(14.dp))
-                            frameworkDir?.isDirectory != true -> Text("The reframework folder does not exist yet.", Modifier.padding(14.dp),
+                            selectedGame == null -> Text("Select an installed game.", Modifier.padding(16.dp))
+                            loading -> Text("Reading game folder…", Modifier.padding(16.dp))
+                            entries.isEmpty() -> Text("This folder is empty or cannot be listed.", Modifier.padding(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            logs.isEmpty() -> Text("No .log or .txt files found in reframework or reframework/logs.",
-                                Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            else -> logs.forEach { file ->
-                                Row(Modifier.fillMaxWidth().clickable { openedLog = file }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Icon(Icons.Outlined.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${file.length()} bytes • ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
-                                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else -> LazyColumn(Modifier.weight(1f)) {
+                                items(entries, key = { it.path }) { entry ->
+                                    Row(Modifier.fillMaxWidth().then(if (entry.isDirectory) Modifier.clickable { browseFolder = entry } else Modifier)
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Code,
+                                            contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (entry.isDirectory) "Folder" else "${entry.length()} bytes",
+                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
-                                    Text("Read", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
-                                Divider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
-                        Text("Logs open read-only. The viewer shows the latest 500 lines and limits files to 2 MB.",
-                            Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                else -> {
+                    if (selectedGame == null) {
+                        Text("Select an installed game to inspect REFramework.", Modifier.padding(16.dp))
+                    } else if (openedLog != null) {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { openedLog = null }) { Text("Back to logs") }
+                                Text(openedLog?.name.orEmpty(), Modifier.weight(1f), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(logText ?: if (loading) "Reading log…" else "No log content.",
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("REFramework status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(when {
+                                    frameworkFiles == (true to true) -> "Files detected • runtime loading is not confirmed"
+                                    frameworkFiles?.first == true -> "dinput8.dll detected • reframework folder not found"
+                                    frameworkFiles?.second == true -> "reframework folder detected • dinput8.dll not found"
+                                    else -> "REFramework files not detected in this game folder"
+                                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Game root: ${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text("Log files", Modifier.padding(start = 14.dp, top = 12.dp, bottom = 6.dp),
+                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            when {
+                                loading -> Text("Searching REFramework logs…", Modifier.padding(14.dp))
+                                frameworkFiles?.second != true -> Text("The reframework folder does not exist yet.", Modifier.padding(14.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                logs.isEmpty() -> Text("No .log or .txt files found in reframework or reframework/logs.",
+                                    Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else -> logs.forEach { file ->
+                                    Row(Modifier.fillMaxWidth().clickable { openedLog = file }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Icon(Icons.Outlined.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${file.length()} bytes • ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
+                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text("Read", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                            Text("Logs open read-only. The viewer shows the latest 500 lines and limits files to 2 MB.",
+                                Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

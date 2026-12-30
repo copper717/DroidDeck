@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remod_verified">مثبّت · تم التحقق</string>
+    <string name="remod_unverified">مثبّت · غير مؤكّد</string>
+    <string name="remod_review">راجع التوافق</string>
+    <string name="remod_disabled">غير مثبّت</string>
+    <string name="remod_file_count">%1$d ملف</string>
+    <string name="remod_options">خيارات المود</string>
+    <string name="remod_details">التفاصيل</string>
+    <string name="remod_close">إغلاق</string>
+    <string name="remod_delete_confirm">حذف الأرشيف المستورد من مكتبة مودات هذه اللعبة؟</string>
+    <string name="remod_select_game">اختيار اللعبة</string>
+    <string name="remod_framework_detected">الملفات موجودة · غير مؤكّد</string>
+    <string name="remod_framework_partial">تثبيت جزئي</string>
+    <string name="remod_framework_missing">غير موجود</string>
+    <string name="remod_framework_checking">جارٍ التحقق…</string>
+    <string name="remod_refresh">تحديث الألعاب المثبتة</string>
+    <string name="remod_search_games">ابحث عن لعبة مثبتة</string>
+    <string name="remod_no_games">لم يتم العثور على ألعاب مثبتة</string>
+    <string name="remod_mods">المودات</string>
+    <string name="remod_files">ملفات اللعبة</string>
+    <string name="remod_framework">الإطار</string>
+    <string name="remod_search">ابحث عن مود</string>
+    <string name="remod_import">استيراد</string>
+    <string name="remod_all">الكل %1$d</string>
+    <string name="remod_installed">مفعّل %1$d</string>
+    <string name="remod_inactive">معطّل %1$d</string>
+    <string name="remod_loading">جارٍ العمل…</string>
+    <string name="remod_no_matches">لا توجد مودات مطابقة</string>
+    <string name="remod_empty">استورد أرشيف ZIP أو RAR أو 7z لإضافة مود.</string>
+    <string name="remod_summary">%1$d من %2$d مودات مثبّتة</string>
+</resources>
