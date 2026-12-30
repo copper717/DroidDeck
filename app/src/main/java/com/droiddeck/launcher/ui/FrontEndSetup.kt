@@ -659,6 +659,20 @@ internal fun SetupPanel(
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
                                 }
+                                var gameScaling by rememberSaveable { mutableStateOf(SessionPrefs.gameScaling(ctx)) }
+                                ChoiceRow(
+                                    host, "game-scaling", stringResource(R.string.display_game_scaling),
+                                    stringResource(R.string.display_game_scaling_hint),
+                                    listOf(
+                                        "fit" to stringResource(R.string.display_scaling_fit),
+                                        "fill" to stringResource(R.string.display_scaling_fill),
+                                        "stretch" to stringResource(R.string.display_stretch),
+                                    ),
+                                    gameScaling, onPick = {
+                                        gameScaling = it
+                                        SessionPrefs.setGameScaling(ctx, it)
+                                    },
+                                )
                                 AndroidAppDisplayRow(host)
                                 ActionRow(
                                     stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
