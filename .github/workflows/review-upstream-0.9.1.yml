@@ -1,0 +1,70 @@
+name: Review DroidDeck 0.9.1 upstream
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Official GitLab tag or branch to compare"
+        required: true
+        default: "0.9.1"
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Mod Manager branch
+        uses: actions/checkout@v4
+        with:
+          ref: integration/droiddeck-0.9.1-review
+          fetch-depth: 0
+      - name: Fetch official GitLab source
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add official https://gitlab.com/droiddeck/DroidDeck.git
+          git fetch --no-tags official "refs/tags/${{ inputs.upstream_ref }}:refs/tags/review-upstream"
+          echo "upstream_sha=$(git rev-parse refs/tags/review-upstream^{commit})" >> "$GITHUB_OUTPUT"
+          echo "local_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Generate comparison report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p review
+          UPSTREAM="$(git rev-parse refs/tags/review-upstream^{commit})"
+          LOCAL="$(git rev-parse HEAD)"
+          {
+            echo "# DroidDeck upstream comparison"
+            echo
+            echo "- Local branch: integration/droiddeck-0.9.1-review"
+            echo "- Local commit: $LOCAL"
+            echo "- Official ref: ${{ inputs.upstream_ref }}"
+            echo "- Official commit: $UPSTREAM"
+            echo
+            echo "## History relationship"
+            if BASE="$(git merge-base "$LOCAL" "$UPSTREAM" 2>/dev/null)"; then
+              echo "- Common ancestor: $BASE"
+              echo
+              echo "## Changes in official source since common ancestor"
+              git diff --stat "$BASE" "$UPSTREAM"
+              echo
+              echo "## Changes in Mod Manager branch since common ancestor"
+              git diff --stat "$BASE" "$LOCAL"
+            else
+              echo "- No common ancestor detected. Automatic merge is NOT safe."
+            fi
+            echo
+            echo "## Direct file-level differences"
+            git diff --name-status "$LOCAL" "$UPSTREAM"
+          } | tee review/REPORT.md
+          git diff --binary "$LOCAL" "$UPSTREAM" > review/official-vs-mod-manager.patch
+          git diff --name-status "$LOCAL" "$UPSTREAM" > review/changed-files.txt
+      - name: Upload review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: droiddeck-0.9.1-comparison
+          path: review/
+          if-no-files-found: error
+          retention-days: 14
