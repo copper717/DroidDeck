@@ -1,0 +1,96 @@
+name: Experimental merge DroidDeck 0.9.1
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Official GitLab tag or branch"
+        required: true
+        default: "0.9.1"
+        type: string
+permissions:
+  contents: write
+jobs:
+  merge-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout isolated experimental branch
+        uses: actions/checkout@v4
+        with:
+          ref: integration/merge-0.9.1-experimental
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Fetch official source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add official https://gitlab.com/droiddeck/DroidDeck.git
+          git fetch --no-tags official "refs/tags/${{ inputs.upstream_ref }}:refs/tags/merge-upstream"
+          echo "UPSTREAM_SHA=$(git rev-parse refs/tags/merge-upstream^{commit})" >> "$GITHUB_ENV"
+          echo "LOCAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Attempt non-destructive merge
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p merge-review/conflicts
+          {
+            echo "# Experimental DroidDeck 0.9.1 merge"
+            echo
+            echo "- Local starting commit: $LOCAL_SHA"
+            echo "- Official commit: $UPSTREAM_SHA"
+            echo "- Target: integration/merge-0.9.1-experimental"
+          } > merge-review/REPORT.md
+
+          if git merge --no-commit --no-ff "$UPSTREAM_SHA"; then
+            git status --short > merge-review/status.txt
+            git diff --cached --stat > merge-review/merge-stat.txt || true
+            git commit -m "Merge official DroidDeck 0.9.1 into experimental Mod Manager branch"
+            git push origin HEAD:refs/heads/integration/merge-0.9.1-experimental
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+            {
+              echo
+              echo "## Result"
+              echo "Merge completed without textual conflicts and was pushed to the experimental branch."
+              echo "This does not mean the app has passed build or runtime tests."
+            } >> merge-review/REPORT.md
+          else
+            echo "result=conflicts" >> "$GITHUB_OUTPUT"
+            git status --short > merge-review/status.txt || true
+            git diff --name-only --diff-filter=U -z > /tmp/conflicted-paths
+            while IFS= read -r -d '' path; do
+              safe_name=$(printf '%s' "$path" | sed 's#/#__#g')
+              {
+                echo "## $path"
+                echo
+                echo "### Base"
+                git show ":1:$path" 2>/dev/null || true
+                echo
+                echo "### Experimental branch"
+                git show ":2:$path" 2>/dev/null || true
+                echo
+                echo "### Official 0.9.1"
+                git show ":3:$path" 2>/dev/null || true
+              } > "merge-review/conflicts/${safe_name}.txt"
+            done < /tmp/conflicted-paths
+            git diff --cc > merge-review/conflict-diff.txt || true
+            {
+              echo
+              echo "## Result"
+              echo "Merge stopped because conflicts require manual review."
+              echo "No merge commit was created and nothing was pushed to the experimental branch."
+              echo "The original feature and backup branches were not changed."
+              echo
+              echo "## Conflicted paths"
+              git diff --name-only --diff-filter=U || true
+            } >> merge-review/REPORT.md
+            git merge --abort
+            exit 1
+          fi
+      - name: Upload merge report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: droiddeck-0.9.1-experimental-merge-review
+          path: merge-review/
+          if-no-files-found: warn
+          retention-days: 14
