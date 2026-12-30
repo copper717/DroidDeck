@@ -10,6 +10,12 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal object ReEngineModInstallEngine {
+    private fun jsonObjectOf(vararg fields: Pair<String, Any?>): JSONObject {
+        val json = JSONObject()
+        fields.forEach { (key, value) -> json.put(key, value) }
+        return json
+    }
+
     enum class Method { NATIVE_LOOSE_FILES, PAK_ARCHIVE, MIXED_PAK_AND_LOOSE, FRAMEWORK_OR_PATCHER, UNKNOWN }
 
     data class Analysis(
@@ -114,22 +120,23 @@ internal object ReEngineModInstallEngine {
                     target.copyTo(backup, overwrite = false)
                     FileOutputStream(backup, true).use { it.fd.sync() }
                 }
-                planned.put(JSONObject()
-                    .put("path", relative)
-                    .put("archivePath", archivePath)
-                    .put("hadOriginal", hadOriginal)
-                    .put("installedSha256", sha256(staged)))
+                planned.put(jsonObjectOf(
+                    "path" to relative,
+                    "archivePath" to archivePath,
+                    "hadOriginal" to hadOriginal,
+                    "installedSha256" to sha256(staged),
+                ))
             }
 
             val nativePaths = analysis.files.filter { it.startsWith("natives/", true) }
             val invalidationPlan = planPakInvalidations(gameDir, nativePaths)
             pakInvalidations = invalidationPlan.records
-            writeAtomic(journal, JSONObject()
-                .put("version", 2)
-                .put("modId", modId)
-                .put("files", planned)
-                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
-                .toString())
+            writeAtomic(journal, jsonObjectOf(
+                "version" to 2,
+                "modId" to modId,
+                "files" to planned,
+                "pakInvalidations" to encodePakInvalidations(pakInvalidations),
+            ).toString())
 
             applyPakInvalidations(gameDir, pakInvalidations)
             for (index in 0 until planned.length()) {
@@ -142,12 +149,12 @@ internal object ReEngineModInstallEngine {
                 Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             }
 
-            writeAtomic(manifest, JSONObject()
-                .put("modId", modId)
-                .put("title", modTitle ?: JSONObject.NULL)
-                .put("files", planned)
-                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
-                .toString())
+            writeAtomic(manifest, jsonObjectOf(
+                "modId" to modId,
+                "title" to (modTitle ?: JSONObject.NULL),
+                "files" to planned,
+                "pakInvalidations" to encodePakInvalidations(pakInvalidations),
+            ).toString())
             runCatching { journal.delete() }
             runCatching { deleteTree(stageDir) }
             if (pakInvalidations.isEmpty() && (0 until planned.length()).none { planned.getJSONObject(it).optBoolean("hadOriginal") }) {
@@ -216,19 +223,20 @@ internal object ReEngineModInstallEngine {
                 }
                 target.copyTo(staged, overwrite = false)
                 FileOutputStream(staged, true).use { it.fd.sync() }
-                planned.put(JSONObject()
-                    .put("path", relative)
-                    .put("hadOriginal", hadOriginal)
-                    .put("installedSha256", installedHash)
-                    .put("backupSha256", if (hadOriginal) sha256(backup) else JSONObject.NULL))
+                planned.put(jsonObjectOf(
+                    "path" to relative,
+                    "hadOriginal" to hadOriginal,
+                    "installedSha256" to installedHash,
+                    "backupSha256" to (if (hadOriginal) sha256(backup) else JSONObject.NULL),
+                ))
             }
 
-            writeAtomic(journal, JSONObject()
-                .put("version", 2)
-                .put("modId", modId)
-                .put("files", planned)
-                .put("pakInvalidations", encodePakInvalidations(pakInvalidations))
-                .toString())
+            writeAtomic(journal, jsonObjectOf(
+                "version" to 2,
+                "modId" to modId,
+                "files" to planned,
+                "pakInvalidations" to encodePakInvalidations(pakInvalidations),
+            ).toString())
 
             restorePakInvalidations(gameDir, pakInvalidations)
             for (i in planned.length() - 1 downTo 0) {
@@ -515,18 +523,19 @@ internal object ReEngineModInstallEngine {
             records.forEach { record ->
                 val entries = JSONArray().apply {
                     record.entries.forEach { entry ->
-                        put(JSONObject()
-                            .put("index", entry.index)
-                            .put("lowerHash", entry.lowerHash)
-                            .put("upperHash", entry.upperHash)
-                            .put("dataOffset", entry.dataOffset)
-                            .put("storedSize", entry.storedSize)
-                            .put("unpackedSize", entry.unpackedSize)
-                            .put("attributes", entry.attributes)
-                            .put("checksum", entry.checksum))
+                        put(jsonObjectOf(
+                            "index" to entry.index,
+                            "lowerHash" to entry.lowerHash,
+                            "upperHash" to entry.upperHash,
+                            "dataOffset" to entry.dataOffset,
+                            "storedSize" to entry.storedSize,
+                            "unpackedSize" to entry.unpackedSize,
+                            "attributes" to entry.attributes,
+                            "checksum" to entry.checksum,
+                        ))
                     }
                 }
-                put(JSONObject().put("path", record.path).put("entries", entries))
+                put(jsonObjectOf("path" to record.path, "entries" to entries))
             }
         }
 
