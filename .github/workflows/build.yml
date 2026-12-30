@@ -4,7 +4,7 @@ run-name: ${{ github.event_name == 'pull_request' && format('building pr {0} on 
 
 on:
   push:
-    branches: [ main, feature/re-engine-mod-manager ]
+    branches: [ main, feature/re-engine-mod-manager, integration/merge-0.9.1-buildable ]
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'

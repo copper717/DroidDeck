@@ -113,14 +113,22 @@ cpu = 'armv8'
 endian = 'little'
 EOC
 export PKG_CONFIG_LIBDIR=$AOUT/lib/pkgconfig PKG_CONFIG_PATH=
+echo "Configuring Android libepoxy"
 meson setup epoxy-build libepoxy --cross-file cross/android.ini --prefix="$AOUT" --libdir=lib \
-  --buildtype=release -Degl=yes -Dglx=no -Dx11=false -Dtests=false >/dev/null
-ninja -C epoxy-build install >/dev/null
+  --buildtype=release -Degl=yes -Dglx=no -Dx11=false -Dtests=false
+echo "Building and installing Android libepoxy"
+ninja -C epoxy-build install
+echo "Configuring Android virglrenderer with Venus and vtest"
 meson setup virgl-build virglrenderer --cross-file cross/android.ini --prefix="$AOUT" --libdir=lib \
   --buildtype=release -Dvenus=true -Dplatforms=auto -Drender-server-worker=thread \
-  -Dvulkan-dload=true -Dcheck-gl-errors=false -Dtests=false >/dev/null
-ninja -C virgl-build install >/dev/null
+  -Dvulkan-dload=true -Dcheck-gl-errors=false -Dtests=false
+echo "Building and installing Android virglrenderer"
+ninja -C virgl-build install
 J=$OUT/jniLibs/arm64-v8a
+test -s "$AOUT/bin/virgl_test_server" || { echo "Missing Android virgl_test_server output" >&2; exit 1; }
+test -s "$AOUT/libexec/virgl_render_server" || { echo "Missing Android virgl_render_server output" >&2; exit 1; }
+test -s "$AOUT/lib/libvirglrenderer.so" || { echo "Missing Android libvirglrenderer output" >&2; exit 1; }
+test -s "$AOUT/lib/libepoxy.so" || { echo "Missing Android libepoxy output" >&2; exit 1; }
 cp "$AOUT/bin/virgl_test_server" "$J/libvirgl_test_server.so"
 cp "$AOUT/libexec/virgl_render_server" "$J/libvirgl_render_server.so"
 cp "$AOUT/lib/libvirglrenderer.so" "$AOUT/lib/libepoxy.so" "$J/"
