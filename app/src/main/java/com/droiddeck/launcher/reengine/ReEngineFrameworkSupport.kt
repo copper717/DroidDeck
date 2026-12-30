@@ -15,7 +15,7 @@ internal object ReEngineFrameworkSupport {
     private const val ROOT_LOG = "re2_framework_log.txt"
     private const val PREVIOUS_LOG = "re2_framework_log.prev.txt"
 
-    enum class Evidence { NO_LOG, UNKNOWN, STARTED, INITIALIZED, ILLEGAL_INSTRUCTION, INIT_FAILURE }
+    enum class Evidence { NO_LOG, UNKNOWN, STARTED, INITIALIZED, ILLEGAL_INSTRUCTION, INIT_FAILURE, RUNTIME_EXCEPTION }
 
     data class Report(val proxyPresent: Boolean, val logs: List<File>, val evidence: Evidence, val commit: String?)
 
@@ -108,6 +108,7 @@ internal object ReEngineFrameworkSupport {
     internal fun classify(text: String): Evidence = when {
         text.contains("c000001d", true) || text.contains("STATUS_ILLEGAL_INSTRUCTION", true) -> Evidence.ILLEGAL_INSTRUCTION
         text.contains("Initialization of mods failed", true) || text.contains("Timed out waiting for VM to initialize", true) -> Evidence.INIT_FAILURE
+        Regex("(?i)exception occurred|status_access_violation|\\bc0000005\\b|\\bc0000409\\b").containsMatchIn(text) -> Evidence.RUNTIME_EXCEPTION
         text.contains("REFramework initialized", true) -> Evidence.INITIALIZED
         text.contains("REFramework entry", true) || text.contains("Initializing REFramework SDK", true) -> Evidence.STARTED
         else -> Evidence.UNKNOWN

@@ -1,15 +1,20 @@
 package com.droiddeck.launcher.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -23,6 +28,7 @@ import com.droiddeck.launcher.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Divider
 import androidx.compose.material3.FilterChip
@@ -52,6 +58,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -74,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.droiddeck.launcher.reengine.ReEngineFrameworkSupport
+import com.droiddeck.launcher.reengine.ReEngineGameFiles
 import com.droiddeck.launcher.reengine.ReEngineInstalledGame
 import com.droiddeck.launcher.reengine.ReEngineInstalledGames
 import com.droiddeck.launcher.reengine.ReEngineModCatalog
@@ -339,6 +347,15 @@ private fun ReEngineGameArtwork(game: ReEngineInstalledGame?, modifier: Modifier
 }
 
 @Composable
+private fun ReEngineCountTile(label: String, count: Int, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+        Text(count.toString(), style = MaterialTheme.typography.titleLarge, color = colors.onSurface, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun ReEngineModRow(
     mod: ModItem,
     busy: Boolean,
@@ -442,21 +459,71 @@ internal fun ReEngineModsPage(
     var frameworkRefresh by remember(selectedGame?.key) { mutableStateOf(0) }
     val logs = frameworkReport?.logs.orEmpty()
     var openedLog by remember(selectedGame?.key) { mutableStateOf<File?>(null) }
-    var logText by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
+    var logText by remember(selectedGame?.key, openedLog) { mutableStateOf<String?>(null) }
     var loading by remember(selectedGame?.key, tab) { mutableStateOf(false) }
+    var readingFile by remember(selectedGame?.key, openedLog) { mutableStateOf(false) }
     var localError by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
+    var localInfo by remember(selectedGame?.key) { mutableStateOf<String?>(null) }
+    var browseRefresh by remember(selectedGame?.key) { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var exportRoot by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val exportedMessage = stringResource(R.string.remod_file_saved)
+    val copiedMessage = stringResource(R.string.remod_copied)
+    val exportFailure = stringResource(R.string.remod_export_failed)
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val root = exportRoot
+        val source = exportFile
+        exportRoot = null
+        exportFile = null
+        if (uri != null && root != null && source != null) {
+            exporting = true
+            localInfo = null
+            localError = null
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = ReEngineGameFiles.checked(File(root), File(source))
+                        require(file.isFile) { "The selected file is unavailable." }
+                        val output = context.contentResolver.openOutputStream(uri, "w") ?: error(exportFailure)
+                        output.use { ReEngineGameFiles.copyTo(File(root), file, it) }
+                    }
+                }
+                result.onSuccess { localInfo = exportedMessage }
+                    .onFailure { localError = it.message ?: exportFailure }
+                exporting = false
+            }
+        }
+    }
+    fun export(file: File) {
+        val game = selectedGame ?: return
+        if (exporting || exportRoot != null) return
+        localError = null
+        localInfo = null
+        exportRoot = game.folder.absolutePath
+        exportFile = file.absolutePath
+        runCatching { exportPicker.launch(file.name) }.onFailure {
+            exportRoot = null
+            exportFile = null
+            localError = it.message ?: exportFailure
+        }
+    }
+    fun copy(text: String) {
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("DroidDeck", text))
+        }.onSuccess { localInfo = copiedMessage }.onFailure { localError = it.message }
+    }
 
-    LaunchedEffect(selectedGame?.key, browseFolder, tab) {
+    LaunchedEffect(selectedGame?.key, browseFolder, tab, browseRefresh) {
         val game = selectedGame ?: return@LaunchedEffect
         if (tab == 1) {
             loading = true
+            entries = emptyList()
+            localError = null
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val root = game.folder.canonicalFile
-                    val current = (browseFolder ?: root).canonicalFile
-                    require(current == root || current.toPath().startsWith(root.toPath())) { "Folder is outside the game directory." }
-                    current.listFiles()?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() })).orEmpty()
-                }
+                runCatching { ReEngineGameFiles.list(game.folder, browseFolder ?: game.folder) }
             }
             result.onSuccess { entries = it }.onFailure { localError = it.message }
             loading = false
@@ -469,21 +536,21 @@ internal fun ReEngineModsPage(
         result.onSuccess { frameworkReport = it }.onFailure { localError = it.message }
     }
 
-    LaunchedEffect(openedLog) {
-        val file = openedLog
-        if (file == null) {
-            logText = null
-        } else {
-            loading = true
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val game = selectedGame ?: error("Select an installed game.")
-                    ReEngineFrameworkSupport.readTail(game.folder, file)
-                }
-            }
-            result.onSuccess { logText = it }.onFailure { logText = it.message ?: "Could not read log." }
-            loading = false
+    LaunchedEffect(selectedGame?.key, openedLog) {
+        logText = null
+        readingFile = false
+        val file = openedLog ?: return@LaunchedEffect
+        val game = selectedGame ?: return@LaunchedEffect
+        if (!ReEngineGameFiles.canPreview(file)) {
+            readingFile = false
+            return@LaunchedEffect
         }
+        readingFile = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { ReEngineFrameworkSupport.readTail(game.folder, file) }
+        }
+        result.onSuccess { logText = it }.onFailure { localError = it.message }
+        readingFile = false
     }
 
     val uiMods = remember(mods, selectedGame?.key) {
@@ -512,6 +579,7 @@ internal fun ReEngineModsPage(
         else -> stringResource(when (frameworkReport?.evidence) {
             ReEngineFrameworkSupport.Evidence.ILLEGAL_INSTRUCTION -> R.string.remod_fw_illegal
             ReEngineFrameworkSupport.Evidence.INIT_FAILURE -> R.string.remod_fw_failed
+            ReEngineFrameworkSupport.Evidence.RUNTIME_EXCEPTION -> R.string.remod_fw_exception
             ReEngineFrameworkSupport.Evidence.INITIALIZED -> R.string.remod_fw_initialized
             ReEngineFrameworkSupport.Evidence.STARTED -> R.string.remod_fw_started
             else -> R.string.remod_fw_proxy
@@ -519,21 +587,29 @@ internal fun ReEngineModsPage(
     }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
-        Column(modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ReEngineGameArtwork(selectedGame, Modifier.size(width = 48.dp, height = 62.dp))
-                Column(Modifier.weight(1f).clickable(enabled = !busy) { gameQuery = ""; gameMenuExpanded = true }) {
-                    Text(stringResource(R.string.rail_re_engine_mods), style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold, color = colors.onSurface)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(gameLabel, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
-                            color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.remod_select_game),
-                            tint = colors.primary, modifier = Modifier.size(20.dp))
+        Column(modifier.fillMaxSize().background(colors.background).padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = !busy && !exporting) { gameQuery = ""; gameMenuExpanded = true },
+                    shape = RoundedCornerShape(14.dp), color = colors.surface,
+                ) {
+                    Row(Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ReEngineGameArtwork(selectedGame, Modifier.size(width = 45.dp, height = 56.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.rail_re_engine_mods), style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant)
+                            Text(gameLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.remod_change_game), color = colors.primary,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = colors.primary)
                     }
                 }
-                IconButton(onClick = onRefreshGames, enabled = !busy && !scanningGames) {
+                IconButton(onClick = onRefreshGames, enabled = !busy && !scanningGames && !exporting) {
                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.remod_refresh), tint = colors.onSurface)
                 }
             }
@@ -567,7 +643,7 @@ internal fun ReEngineModsPage(
             )
             TabRow(selectedTabIndex = tab, containerColor = colors.surface, contentColor = colors.primary) {
                 listOf(R.string.remod_mods, R.string.remod_files, R.string.remod_framework).forEachIndexed { index, label ->
-                    Tab(selected = tab == index, onClick = { tab = index; openedLog = null; localError = null },
+                    Tab(selected = tab == index, onClick = { tab = index; openedLog = null; localError = null; localInfo = null },
                         text = { Text(stringResource(label), maxLines = 1, style = MaterialTheme.typography.labelMedium,
                             overflow = TextOverflow.Ellipsis, color = if (tab == index) colors.primary else colors.onSurfaceVariant) })
                 }
@@ -576,85 +652,160 @@ internal fun ReEngineModsPage(
                 Text(it, Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = colors.error)
             }
-            when (tab) {
+            localInfo?.let {
+                Text(it, Modifier.padding(vertical = 4.dp), color = LocalPalette.current.good,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            if (exporting) Text(stringResource(R.string.remod_exporting), Modifier.padding(vertical = 4.dp),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            val openFile = openedLog
+            if (openFile != null && tab != 0) {
+                Column(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { openedLog = null; localError = null; localInfo = null }) {
+                            Text(stringResource(R.string.remod_back))
+                        }
+                        Text(openFile.name, Modifier.weight(1f), color = colors.onSurface,
+                            style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = { logText?.let(::copy) }, enabled = logText != null && !readingFile,
+                            modifier = Modifier.weight(1f)) { Text(stringResource(R.string.remod_copy_text)) }
+                        Button(onClick = { export(openFile) }, enabled = !exporting && exportRoot == null,
+                            modifier = Modifier.weight(1f)) { Text(stringResource(R.string.remod_save_file)) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = {
+                            logText?.let { body ->
+                                runCatching {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, openFile.name)
+                                        putExtra(Intent.EXTRA_TEXT, body)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, null))
+                                }.onFailure { localError = it.message }
+                            }
+                        }, enabled = logText != null && !readingFile, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.remod_share_text))
+                        }
+                        TextButton(onClick = { copy(openFile.absolutePath) }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.remod_copy_path))
+                        }
+                    }
+                    Text(stringResource(if (ReEngineGameFiles.canPreview(openFile)) R.string.remod_preview_limit else R.string.remod_binary_file),
+                        Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    if (ReEngineGameFiles.canPreview(openFile)) {
+                        SelectionContainer(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(colors.surface)) {
+                            Text(logText ?: stringResource(if (readingFile) R.string.remod_reading_file else R.string.remod_no_preview),
+                                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                color = colors.onSurface, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        }
+                    }
+                }
+            } else when (tab) {
                 0 -> {
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    LazyVerticalGrid(columns = GridCells.Adaptive(310.dp), modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text(stringResource(R.string.remod_search)) },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            modifier = Modifier.weight(1f))
-                        Button(onClick = onImportZip, enabled = !busy && catalogReady && selectedGame != null,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(stringResource(R.string.remod_import))
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    ReEngineCountTile(stringResource(R.string.remod_total), uiMods.size, Modifier.weight(1f))
+                                    ReEngineCountTile(stringResource(R.string.remod_active), enabledCount, Modifier.weight(1f))
+                                    Button(onClick = onImportZip, enabled = !busy && catalogReady && selectedGame != null,
+                                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text(stringResource(R.string.remod_import), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                                        placeholder = { Text(stringResource(R.string.remod_search)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                        modifier = Modifier.weight(1f))
+                                }
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        stringResource(R.string.remod_all, uiMods.size),
+                                        stringResource(R.string.remod_installed, enabledCount),
+                                        stringResource(R.string.remod_inactive, uiMods.size - enabledCount),
+                                    ).forEachIndexed { index, label ->
+                                        FilterChip(selected = filter == index, onClick = { filter = index },
+                                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.weight(1f),
+                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary))
+                                    }
+                                }
+                                if (selectedGame != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceVariant).clickable { tab = 2 }.padding(9.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Outlined.Extension, contentDescription = null, tint = colors.primary)
+                                    Text("REFramework", color = colors.onSurface, style = MaterialTheme.typography.labelMedium)
+                                    Text(fwLabel, Modifier.weight(1f), color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+                                }
+                            }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            stringResource(R.string.remod_all, uiMods.size),
-                            stringResource(R.string.remod_installed, enabledCount),
-                            stringResource(R.string.remod_inactive, uiMods.size - enabledCount),
-                        ).forEachIndexed { index, label ->
-                            FilterChip(selected = filter == index, onClick = { filter = index },
-                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.weight(1f),
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary))
-                        }
-                    }
-                    if (selectedGame != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(colors.surfaceVariant).clickable { tab = 2 }.padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = colors.primary)
-                        Text("REFramework", color = colors.onSurface, style = MaterialTheme.typography.labelMedium)
-                        Text(fwLabel, Modifier.weight(1f), color = colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (shownMods.isEmpty()) Text(
-                        stringResource(if (busy) R.string.remod_loading else if (query.isNotBlank() || filter != 0) R.string.remod_no_matches else R.string.remod_empty),
-                        Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    else LazyVerticalGrid(columns = GridCells.Adaptive(310.dp), modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        gridItems(shownMods, key = { it.id }) { mod ->
+                        if (shownMods.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(stringResource(if (busy) R.string.remod_loading else if (query.isNotBlank() || filter != 0) R.string.remod_no_matches else R.string.remod_empty),
+                                    Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
+                        } else gridItems(shownMods, key = { it.id }) { mod ->
                             ReEngineModRow(mod, busy || !catalogReady, { onToggle(mod.source, it) }, { onRemove(mod.source) })
                         }
                     }
-                    Text(stringResource(R.string.remod_summary, enabledCount, uiMods.size), Modifier.padding(vertical = 6.dp),
-                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                 }
                 1 -> {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                val parent = browseFolder?.parentFile
-                                val root = selectedGame?.folder
-                                if (parent != null && root != null && (parent.canonicalFile == root.canonicalFile ||
-                                        parent.canonicalFile.toPath().startsWith(root.canonicalFile.toPath()))) browseFolder = parent
-                            }, enabled = selectedGame != null && browseFolder != selectedGame.folder) { Text("Up") }
-                            Text(browseFolder?.let { runCatching { it.relativeTo(selectedGame!!.folder).path.ifBlank { "/" } }.getOrNull() } ?: "/",
-                                Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        when {
-                            selectedGame == null -> Text("Select an installed game.", Modifier.padding(16.dp))
-                            loading -> Text("Reading game folder…", Modifier.padding(16.dp))
-                            entries.isEmpty() -> Text("This folder is empty or cannot be listed.", Modifier.padding(16.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            else -> LazyColumn(Modifier.weight(1f)) {
-                                items(entries, key = { it.path }) { entry ->
-                                    Row(Modifier.fillMaxWidth().then(if (entry.isDirectory) Modifier.clickable { browseFolder = entry } else Modifier)
-                                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Code,
-                                            contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Column(Modifier.weight(1f)) {
-                                            Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (entry.isDirectory) "Folder" else "${entry.length()} bytes",
-                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        if (selectedGame == null) {
+                            Text(stringResource(R.string.remod_select_game), Modifier.padding(12.dp))
+                        } else {
+                            val root = selectedGame.folder
+                            val folder = browseFolder ?: root
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    runCatching { ReEngineGameFiles.parent(root, folder) }
+                                        .onSuccess { browseFolder = it }.onFailure { localError = it.message }
+                                }, enabled = folder != root && !loading) { Text(stringResource(R.string.remod_up)) }
+                                Text(runCatching { ReEngineGameFiles.relativePath(root, folder) }.getOrDefault("/"),
+                                    Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                TextButton(onClick = { copy(folder.absolutePath) }) { Text(stringResource(R.string.remod_copy_path)) }
+                                IconButton(onClick = { browseRefresh++ }, enabled = !loading) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.remod_refresh_files))
+                                }
+                            }
+                            when {
+                                loading -> Text(stringResource(R.string.remod_reading_folder), Modifier.padding(12.dp))
+                                entries.isEmpty() && localError == null -> Text(stringResource(R.string.remod_empty_folder),
+                                    Modifier.padding(12.dp), color = colors.onSurfaceVariant)
+                                else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    items(entries, key = { it.path }) { entry ->
+                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.surface)
+                                            .clickable {
+                                                localInfo = null
+                                                localError = null
+                                                if (entry.isDirectory) browseFolder = entry else openedLog = entry
+                                            }.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Code,
+                                                contentDescription = null, tint = colors.primary)
+                                            Column(Modifier.weight(1f)) {
+                                                Text(entry.name, style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                Text(if (entry.isDirectory) stringResource(R.string.remod_folder)
+                                                    else stringResource(R.string.remod_bytes, entry.length()),
+                                                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                            }
+                                            Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
                                         }
                                     }
-                                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
                             }
                         }
@@ -662,25 +813,20 @@ internal fun ReEngineModsPage(
                 }
                 else -> {
                     if (selectedGame == null) {
-                        Text("Select an installed game to inspect REFramework.", Modifier.padding(16.dp))
-                    } else if (openedLog != null) {
-                        Column(Modifier.fillMaxSize()) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { openedLog = null }) { Text("Back to logs") }
-                                Text(openedLog?.name.orEmpty(), Modifier.weight(1f), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Text(logText ?: if (loading) "Reading log…" else "No log content.",
-                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                        }
+                        Text(stringResource(R.string.remod_select_game), Modifier.padding(16.dp))
                     } else {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("REFramework status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.remod_fw_status), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Text(fwLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                                 frameworkReport?.commit?.let { Text("Commit: " + it, style = MaterialTheme.typography.labelSmall) }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { frameworkRefresh++ }) { Text(stringResource(R.string.remod_fw_refresh)) }
+                                    val latest = logs.firstOrNull { it.name.equals("re2_framework_log.txt", true) } ?: logs.firstOrNull()
+                                    Button(onClick = { openedLog = latest }, enabled = latest != null, modifier = Modifier.weight(1f)) {
+                                        Text(stringResource(R.string.remod_open_log))
+                                    }
+                                }
                                 Text(stringResource(R.string.remod_fw_candidate_note), style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 TextButton(onClick = {
@@ -691,16 +837,13 @@ internal fun ReEngineModsPage(
                                 Button(onClick = onImportFramework, enabled = !busy && catalogReady) {
                                     Text(stringResource(R.string.remod_fw_import))
                                 }
-                                TextButton(onClick = { frameworkRefresh++ }) { Text(stringResource(R.string.remod_fw_refresh)) }
-                                Text("Game root: ${selectedGame.folder.absolutePath}", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Divider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text("Log files", Modifier.padding(start = 14.dp, top = 12.dp, bottom = 6.dp),
+                            Text(stringResource(R.string.remod_log_files), Modifier.padding(start = 14.dp, top = 12.dp, bottom = 6.dp),
                                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             when {
-                                loading -> Text("Searching REFramework logs…", Modifier.padding(14.dp))
-                                logs.isEmpty() -> Text("No REFramework logs found in the game root or its reframework folder.",
+                                loading -> Text(stringResource(R.string.remod_fw_refresh), Modifier.padding(14.dp))
+                                logs.isEmpty() -> Text(stringResource(R.string.remod_no_logs),
                                     Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 else -> logs.forEach { file ->
                                     Row(Modifier.fillMaxWidth().clickable { openedLog = file }
@@ -712,12 +855,12 @@ internal fun ReEngineModsPage(
                                             Text("${file.length()} bytes • ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
                                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        Text("Read", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.primary)
                                     }
                                     Divider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
                             }
-                            Text("Logs are read-only. The viewer shows up to 500 lines from the last 256 KiB.",
+                            Text(stringResource(R.string.remod_preview_limit),
                                 Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

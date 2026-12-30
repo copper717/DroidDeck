@@ -62,6 +62,13 @@ class ReEngineFrameworkSupportTest {
         assertEquals(ReEngineFrameworkSupport.Evidence.INITIALIZED, ReEngineFrameworkSupport.classify("REFramework initialized"))
     }
 
+    @Test fun runtimeExceptionTakesPrecedenceOverInitialization() {
+        assertEquals(ReEngineFrameworkSupport.Evidence.RUNTIME_EXCEPTION,
+            ReEngineFrameworkSupport.classify("REFramework initialized\nException occurred: c0000005"))
+        assertEquals(ReEngineFrameworkSupport.Evidence.RUNTIME_EXCEPTION,
+            ReEngineFrameworkSupport.classify("REFramework initialized\nSTATUS_ACCESS_VIOLATION"))
+    }
+
     @Test fun logTailRejectsFilesOutsideSelectedGame() {
         val root = temp.newFolder()
         val file = temp.newFile()
