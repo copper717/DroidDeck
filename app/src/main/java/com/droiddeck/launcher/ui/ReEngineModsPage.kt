@@ -85,7 +85,7 @@ private fun ReEngineModArtwork(installationMethod: String, thumbnailPath: String
     }
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
-            .size(width = 42.dp, height = 48.dp)
+            .size(width = 36.dp, height = 40.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
@@ -270,8 +270,8 @@ private fun ReEngineModRow(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .heightIn(min = 62.dp)
-            .padding(start = 8.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+            .heightIn(min = 54.dp)
+            .padding(start = 6.dp, top = 3.dp, bottom = 3.dp, end = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -400,15 +400,15 @@ internal fun ReEngineModsPage(
 
     Column(modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text("RE Engine Mod Manager", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Mod Manager", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
                     selectedGame?.name ?: if (scanningGames) "Finding installed games…" else "No installed game folder found",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -427,11 +427,6 @@ internal fun ReEngineModsPage(
                 Icon(Icons.Outlined.Folder, contentDescription = "Refresh games")
             }
         }
-        selectedGame?.let {
-            Text(it.folder.absolutePath, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
         TabRow(selectedTabIndex = tab) {
             listOf("Mods", "Game files", "REFramework").forEachIndexed { index, name ->
                 Tab(selected = tab == index, onClick = { tab = index; openedLog = null; localError = null },
@@ -446,19 +441,19 @@ internal fun ReEngineModsPage(
         when (tab) {
             0 -> {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FilterChip(
                         selected = !onlyEnabled,
                         onClick = { onlyEnabled = false },
-                        label = { Text("All " + uiMods.size) },
+                        label = { Text("All " + uiMods.size, style = MaterialTheme.typography.labelSmall) },
                     )
                     FilterChip(
                         selected = onlyEnabled,
                         onClick = { onlyEnabled = true },
-                        label = { Text("Installed " + enabledCount) },
+                        label = { Text("Installed " + enabledCount, style = MaterialTheme.typography.labelSmall) },
                     )
                     Spacer(Modifier.weight(1f))
                     OutlinedButton(
@@ -480,8 +475,8 @@ internal fun ReEngineModsPage(
                     )
                 } else {
                     androidx.compose.foundation.lazy.LazyColumn(
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         items(shownMods, key = { it.id }) { mod ->
                             ReEngineModRow(
@@ -489,14 +484,6 @@ internal fun ReEngineModsPage(
                                 busy = busy,
                                 onToggle = { enabled -> onToggle(mod.source, enabled) },
                                 onDelete = { onRemove(mod.source) },
-                            )
-                        }
-                        item {
-                            Text(
-                                "File installation does not confirm in-game loading.",
-                                Modifier.padding(horizontal = 5.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
