@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -98,8 +99,6 @@ internal object NexusView {
 /** The user's games on Nexus Mods found so far; [done] once every installed game has been looked up. */
 /** [failed] is set while some game could not be looked up, which is not the same as it having no Nexus page. */
 internal data class NexusTargets(val list: List<NexusTarget>, val done: Boolean, val failed: Boolean = false)
-
-private val NexusTileWidth = 200.dp
 
 internal fun Library.SteamGame.nexusTarget(game: NexusGames.Game): NexusTarget? {
     val dir = gameFiles?.takeIf { it.isDirectory } ?: return null
@@ -281,9 +280,9 @@ private fun NexusBrowser(targets: List<NexusTarget>, current: NexusTarget, insta
     // game show here too, since nothing else can start until they are installed or cancelled.
     val picking = NexusInstaller.choosing != null && NexusInstaller.busy == null
     if (!picking) NexusStatus(current.target.key)
-    val level = LibraryDisplay.level
     LazyVerticalGrid(
-        columns = remember(level) { LevelCells(NexusTileWidth, level) }, state = NexusView.grid,
+        // Compact horizontal rows on phones; the adaptive grid adds columns only when there is room.
+        columns = GridCells.Adaptive(minSize = 320.dp), state = NexusView.grid,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize().testTag("nexus-list"),
     ) {
@@ -358,25 +357,55 @@ private fun NexusTile(mod: NexusMods.Mod, installed: Boolean, first: Boolean, on
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src)
-    Column(
-        Modifier.fillMaxWidth().testTag("nexus-mod-${mod.modId}").paneItem("nexus:${mod.modId}").then(if (first) Modifier.paneEntry() else Modifier)
-            .clip(RoundedCornerShape(10.dp)).glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
-            .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = onOpen)
-            .controllerConfirm(onClick = onOpen),
+    Row(
+        modifier = Modifier.fillMaxWidth().height(88.dp).testTag("nexus-mod-${mod.modId}")
+            .paneItem("nexus:${mod.modId}").then(if (first) Modifier.paneEntry() else Modifier)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .glideBorder(hot, RoundedCornerShape(10.dp), pal.signal, pal.line)
+            .hoverable(src)
+            .clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = onOpen)
+            .controllerConfirm(onClick = onOpen)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ArtCard(
-            mod.name, wide = mod.thumbnail, tall = null, download = null, hot = hot, capsule = false, chip = null, showDetail = true,
-            badge = if (!installed) null else ({
-                Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.7f))) {
-                    StateChip(headingUppercase(stringResource(R.string.nexus_section_installed)), ChipTone.OK, small = true)
-                }
-            }),
+        Box(
+            Modifier.width(104.dp).height(70.dp).clip(RoundedCornerShape(7.dp))
+                .background(artBrush(hueOf(mod.name))),
+            contentAlignment = Alignment.Center,
         ) {
-            // Mod pictures carry no title, so the name shows even when the library hides titles on art.
-            if (!LibraryDisplay.title && !hot) Text(mod.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            Text("${mod.author} · ♥ ${count(mod.endorsements)}", fontSize = 10.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+            Text(mod.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.8f))
+            (mod.thumbnail ?: mod.picture)?.let {
+                AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                mod.name,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${mod.author} · ♥ ${count(mod.endorsements)}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (installed) {
+                Text(
+                    stringResource(R.string.nexus_section_installed),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
