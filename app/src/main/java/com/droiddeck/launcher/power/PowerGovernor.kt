@@ -56,24 +56,24 @@ class AutoGovernor(
      * battery heat do it long before the chip is hot, so above it Auto cuts a step every few seconds and never raises.
      */
     fun tick(sample: AutoSample, targetFps: Int, bias: Bias, batteryLimitC: Int? = null): Boolean {
+        val batteryHot = batteryLimitC != null && sample.batteryC != null && sample.batteryC >= batteryLimitC
+        if (sample.tempC >= thermalGuardC || batteryHot) {
+            steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1
+            status = AutoStatus.THERMAL
+            hotFor++
+            if (hotFor >= THERMAL_HOLD_S) {
+                hotFor = 0
+                return cutHottest()
+            }
+            return false
+        }
+        hotFor = 0
+        if (status == AutoStatus.THERMAL) status = AutoStatus.WARMING_UP
         if (sample.fps < MIN_FPS) {
             steady = 0
             return false
         }
         if (settle > 0) settle--
-        val batteryHot = batteryLimitC != null && sample.batteryC != null && sample.batteryC >= batteryLimitC
-        if (sample.tempC >= thermalGuardC || batteryHot) {
-            hotFor++
-            if (hotFor >= THERMAL_HOLD_S && cutHottest()) {
-                hotFor = 0
-                status = AutoStatus.THERMAL
-                return true
-            }
-        } else hotFor = 0
-        if (batteryHot) {
-            status = AutoStatus.THERMAL
-            return false
-        }
 
         val behind = sample.fps < targetFps * (1 - FPS_TOLERANCE) || sample.lateFraction > bias.lateTolerance
         return if (behind) onBehind(sample, bias) else onSteady(sample, bias)

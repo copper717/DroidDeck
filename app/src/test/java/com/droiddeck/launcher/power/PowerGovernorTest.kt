@@ -89,6 +89,27 @@ class PowerGovernorTest {
         assertEquals(1, g.ceilings.indices.count { g.ceilings[it] < intArrayOf(10, 10, 8)[it] })
     }
 
+    @Test fun hotChipNeverRaisesClocksEvenWhenFramesAreLate() {
+        val g = AutoGovernor(intArrayOf(10), intArrayOf(2), initial = intArrayOf(6))
+        val hot = AutoSample(40.0, 0.5, doubleArrayOf(1.0), 92.0)
+        repeat(AutoGovernor.THERMAL_HOLD_S - 1) { assertEquals(false, g.tick(hot, 60, Bias.MAX)) }
+        assertEquals(6, g.ceilings[0])
+        assertTrue(g.tick(hot, 60, Bias.MAX))
+        repeat(30) { g.tick(hot, 60, Bias.MAX) }
+        assertEquals(2, g.ceilings[0])
+        assertEquals(AutoStatus.THERMAL, g.status)
+        assertTrue(g.tick(slow(), 60, Bias.MAX))
+    }
+
+    @Test fun thermalProtectionContinuesWithoutFrames() {
+        val g = governor()
+        repeat(AutoGovernor.THERMAL_HOLD_S) {
+            g.tick(AutoSample(0.0, 0.0, doubleArrayOf(0.0), 92.0), 60, Bias.COOL)
+        }
+        assertEquals(AutoStatus.THERMAL, g.status)
+        assertEquals(27, g.ceilings.sum())
+    }
+
     @Test fun aWarmBatteryLowersClocksAndBlocksRaising() {
         val g = AutoGovernor(intArrayOf(10, 10), intArrayOf(0, 0), initial = intArrayOf(6, 6))
         var moved = false
