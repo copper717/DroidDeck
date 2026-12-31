@@ -16,6 +16,8 @@ enum class AutoStatus { WARMING_UP, HOLDING, RAISING, LOWERING, UNREACHABLE, THE
 class AutoSample(
     val fps: Double, val lateFraction: Double, val pressure: DoubleArray, val tempC: Double, val batteryC: Double? = null,
     val systemThermalHot: Boolean = false,
+    val thermalReadable: Boolean = true,
+    val chipTempKnown: Boolean = true,
 )
 
 /**
@@ -45,12 +47,16 @@ class AutoGovernor(
     private var lastCut = -1
     private var lastCutFrom = 0
     private var hotFor = 0
+    private var coolingFor = 0
+    private var recoveryNeedsChip = false
 
     val learningReady: Boolean
         get() = steady >= LEARNING_STEADY_S && settle == 0 && status != AutoStatus.THERMAL
 
+    fun invalidateLearning() { steady = 0 }
+
     fun reset(target: Boolean = false) {
-        steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1; hotFor = 0
+        steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1; hotFor = 0; coolingFor = 0; recoveryNeedsChip = false
         if (target) for (i in ceilings.indices) learnedFloor[i] = floors[i]
         status = AutoStatus.WARMING_UP
     }
@@ -64,6 +70,8 @@ class AutoGovernor(
         if (sample.tempC >= thermalGuardC || batteryHot || sample.systemThermalHot) {
             steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1
             status = AutoStatus.THERMAL
+            coolingFor = 0
+            recoveryNeedsChip = recoveryNeedsChip || (sample.chipTempKnown && sample.tempC >= thermalGuardC)
             hotFor++
             if (hotFor >= THERMAL_HOLD_S) {
                 hotFor = 0
@@ -72,7 +80,19 @@ class AutoGovernor(
             return false
         }
         hotFor = 0
-        if (status == AutoStatus.THERMAL) status = AutoStatus.WARMING_UP
+        if (!sample.thermalReadable || (batteryLimitC != null && sample.batteryC == null)) {
+            steady = 0; short = 0; stuck = 0; coolingFor = 0
+            return false
+        }
+        if (status == AutoStatus.THERMAL) {
+            val cooled = (!recoveryNeedsChip || sample.chipTempKnown) && sample.tempC <= thermalGuardC - RECOVERY_SOC_MARGIN_C &&
+                (batteryLimitC == null || sample.batteryC!! <= batteryLimitC - RECOVERY_BATTERY_MARGIN_C)
+            coolingFor = if (cooled) coolingFor + 1 else 0
+            if (coolingFor < RECOVERY_HOLD_S) return false
+            coolingFor = 0
+            recoveryNeedsChip = false
+            status = AutoStatus.WARMING_UP
+        }
         if (sample.fps < MIN_FPS) {
             steady = 0
             return false
@@ -136,6 +156,9 @@ class AutoGovernor(
     companion object {
         const val THERMAL_GUARD_C = 88.0
         const val THERMAL_HOLD_S = 3
+        const val RECOVERY_HOLD_S = 10
+        private const val RECOVERY_SOC_MARGIN_C = 3.0
+        private const val RECOVERY_BATTERY_MARGIN_C = 1.0
         const val FPS_TOLERANCE = 0.05
         const val UNREACHABLE_S = 10
         const val ROOMY_PRESSURE = 0.4

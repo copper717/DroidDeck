@@ -32,6 +32,7 @@ class PowerLive(
     val hoursLeft: Double? = null,
     val thermalStatus: Int = 0,
     val displayChipC: Int? = null,
+    val thermalStatusKnown: Boolean = false,
 )
 
 /** Why DroidDeck stopped writing while the session carries on. */
@@ -576,7 +577,7 @@ object PowerManager {
         val limitsApplied = applyLimits(hw, w, wanted)
         if (scene == PowerScene.GAME && config.mode == PowerMode.AUTO) {
             governor?.let { g ->
-                if (!limitsApplied) g.reset()
+                if (!limitsApplied) g.invalidateLearning()
                 else if (g.learningReady && g.ceilings.toList() != lastLearned) {
                     PowerStore.saveLearned(context, game, config.targetFps, config.bias, g.ceilings)
                     lastLearned = g.ceilings.toList()
@@ -782,7 +783,9 @@ object PowerManager {
         }
         val fps = if (window.isEmpty()) 0.0 else window.average()
         return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC,
-            systemThermalHot = ui.live.thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+            systemThermalHot = ui.live.thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE,
+            thermalReadable = ui.live.socC != null || ui.live.thermalStatusKnown,
+            chipTempKnown = ui.live.socC != null)
     }
 
     private fun logTelemetry(context: Context, config: PowerConfig, scene: PowerScene) {
@@ -1013,9 +1016,9 @@ object PowerManager {
         } else null
         val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
-        val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
+        val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
         if (mode == LiveReadMode.THERMAL_ONLY) {
-            return PowerLive(socC = soc, batteryC = batteryC, thermalStatus = status)
+            return PowerLive(socC = soc, batteryC = batteryC, thermalStatus = status ?: 0, thermalStatusKnown = status != null)
         }
         val frames = buckets.toList().takeLast(4)
         val fps = if (frames.isEmpty()) 0.0 else frames.average()
@@ -1031,7 +1034,7 @@ object PowerManager {
         val readings = temperatureReadings ?: MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context))
             .also { temperatureReadings = it }
         return PowerLive(fps, soc, fan, watts(battery, currentNow), mhz, batteryC, hoursLeft(battery, bm, currentNow),
-            status, displayChipC = readings.chipTempC())
+            status ?: 0, displayChipC = readings.chipTempC(), thermalStatusKnown = status != null)
     }
 
     private val runtime = com.droiddeck.launcher.session.BatteryRuntimeEstimator()

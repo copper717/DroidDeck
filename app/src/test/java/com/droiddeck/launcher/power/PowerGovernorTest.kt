@@ -98,6 +98,7 @@ class PowerGovernorTest {
         repeat(30) { g.tick(hot, 60, Bias.MAX) }
         assertEquals(2, g.ceilings[0])
         assertEquals(AutoStatus.THERMAL, g.status)
+        repeat(AutoGovernor.RECOVERY_HOLD_S - 1) { assertEquals(false, g.tick(slow(), 60, Bias.MAX)) }
         assertTrue(g.tick(slow(), 60, Bias.MAX))
     }
 
@@ -119,7 +120,9 @@ class PowerGovernorTest {
         assertTrue(moved)
         assertEquals(AutoStatus.THERMAL, g.status)
         assertTrue(g.ceilings.all { it <= 6 })
-        assertTrue(g.tick(AutoSample(40.0, 0.5, doubleArrayOf(1.0, 1.0), 60.0, batteryC = 38.0), 60, Bias.MAX, batteryLimitC = 40))
+        val cool = AutoSample(40.0, 0.5, doubleArrayOf(1.0, 1.0), 60.0, batteryC = 38.0)
+        repeat(AutoGovernor.RECOVERY_HOLD_S - 1) { assertEquals(false, g.tick(cool, 60, Bias.MAX, batteryLimitC = 40)) }
+        assertTrue(g.tick(cool, 60, Bias.MAX, batteryLimitC = 40))
     }
 
     @Test fun androidSevereThermalStatusBlocksRaisingWithoutSensorTemperature() {
@@ -147,5 +150,33 @@ class PowerGovernorTest {
         assertEquals(listOf(4, 4, 5), g.ceilings.toList())
         assertEquals(0.5, AutoGovernor.pressure(null, 100), 0.0)
         assertEquals(0.8, AutoGovernor.pressure(80, 100), 0.001)
+    }
+
+    @Test fun thermalRecoveryRequiresConsecutiveCoolSamples() {
+        val g = AutoGovernor(intArrayOf(10), intArrayOf(2), initial = intArrayOf(6))
+        val hot = AutoSample(30.0, 1.0, doubleArrayOf(1.0), 92.0)
+        val nearLimit = AutoSample(30.0, 1.0, doubleArrayOf(1.0), 87.0)
+        val cooled = AutoSample(30.0, 1.0, doubleArrayOf(1.0), 80.0)
+        repeat(3) { g.tick(hot, 60, Bias.EVEN) }
+        repeat(AutoGovernor.RECOVERY_HOLD_S - 1) { assertEquals(false, g.tick(cooled, 60, Bias.EVEN)) }
+        assertEquals(false, g.tick(nearLimit, 60, Bias.EVEN))
+        repeat(AutoGovernor.RECOVERY_HOLD_S - 1) { assertEquals(false, g.tick(cooled, 60, Bias.EVEN)) }
+        assertTrue(g.tick(cooled, 60, Bias.EVEN))
+    }
+
+    @Test fun missingThermalReadingsNeverAuthorizeARaise() {
+        val g = AutoGovernor(intArrayOf(10), intArrayOf(2), initial = intArrayOf(6))
+        val unknown = AutoSample(30.0, 1.0, doubleArrayOf(1.0), 0.0, thermalReadable = false)
+        repeat(20) { assertEquals(false, g.tick(unknown, 60, Bias.EVEN)) }
+        assertEquals(6, g.ceilings[0])
+        assertEquals(false, g.learningReady)
+    }
+
+    @Test fun missingChipReadingDoesNotClearAnExistingChipThermalTrip() {
+        val g = AutoGovernor(intArrayOf(10), intArrayOf(2), initial = intArrayOf(6))
+        g.tick(AutoSample(30.0, 1.0, doubleArrayOf(1.0), 105.0), 60, Bias.EVEN)
+        val missing = AutoSample(30.0, 1.0, doubleArrayOf(1.0), 0.0, chipTempKnown = false)
+        repeat(20) { assertEquals(false, g.tick(missing, 60, Bias.EVEN)) }
+        assertEquals(AutoStatus.THERMAL, g.status)
     }
 }
