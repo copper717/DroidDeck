@@ -879,7 +879,14 @@ object PowerManager {
         val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
         val thermal = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
-        smartPacing?.let { publishSmartTarget(it.sample(fps, batteryC, thermal)) }
+        val headroom = if (smartPacing != null && android.os.Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                context.getSystemService(android.os.PowerManager::class.java)
+                    ?.getThermalHeadroom(30)?.toDouble()
+                    ?.takeIf { it.isFinite() && it >= 0.0 }
+            }.getOrNull()
+        } else null
+        smartPacing?.let { publishSmartTarget(it.sample(fps, batteryC, thermal, headroom)) }
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
         val mb = 1024L * 1024L
         val zones = sensors?.readings().orEmpty()
@@ -895,7 +902,7 @@ object PowerManager {
             "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
             "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
             "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
-            "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal " +
+            "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal thermal_headroom_30s=$headroom " +
             "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
             "swap_used_mib=${mem?.swapUsedBytes?.div(mb)} gpu_mem_mib=${readings.vramBytes()?.div(mb)} " +
             "session_refresh_hz=${SessionState.refreshHz}")
