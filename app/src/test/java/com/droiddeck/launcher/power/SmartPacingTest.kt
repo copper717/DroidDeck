@@ -64,6 +64,26 @@ class SmartPacingTest {
         assertEquals(40, p.sample(30.0, 39.0, 0, Double.NaN))
     }
 
+    @Test fun saturatedGpuPreventsRecoveryEvenWhenFramesMeetTarget() {
+        val p = SmartPacing(60)
+        assertEquals(30, p.sample(null, 43.0, 0))
+        repeat(11) { assertEquals(30, p.sample(30.0, 38.0, 0, gpuBusyPct = 70)) }
+        repeat(20) { assertEquals(30, p.sample(30.0, 38.0, 0, gpuBusyPct = 95)) }
+        repeat(11) { assertEquals(30, p.sample(30.0, 38.0, 0, gpuBusyPct = 89)) }
+        assertEquals(40, p.sample(30.0, 38.0, 0, gpuBusyPct = 89))
+    }
+
+    @Test fun memoryPressureBreaksRecoveryButDoesNotForceLowerTarget() {
+        val p = SmartPacing(60)
+        repeat(3) { p.sample(60.0, 38.0, 0) }
+        repeat(20) { assertEquals(60, p.sample(60.0, 38.0, 0, memoryPressure = true)) }
+        p.sample(null, 43.0, 0)
+        repeat(11) { assertEquals(30, p.sample(30.0, 38.0, 0)) }
+        assertEquals(30, p.sample(30.0, 38.0, 0, memoryPressure = true))
+        repeat(11) { assertEquals(30, p.sample(30.0, 38.0, 0)) }
+        assertEquals(40, p.sample(30.0, 38.0, 0))
+    }
+
     @Test fun manualAndSteamKeepTheirLimit() {
         assertEquals(45, SmartPacing.sessionLimit(45, 30, true))
         assertEquals(0, SmartPacing.sessionLimit(0, 30, false))

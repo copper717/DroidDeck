@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.power
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -9,6 +10,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.core.MemoryStall
 import com.droiddeck.launcher.hud.MangoReadings
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.SessionService
@@ -878,6 +880,11 @@ object PowerManager {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
+        val dischargeWatts = runCatching {
+            val current = context.getSystemService(BatteryManager::class.java)
+                ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.takeIf { it != Int.MIN_VALUE }
+            watts(battery, current)
+        }.getOrNull()
         val thermal = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
         val headroom = if (smartPacing != null && android.os.Build.VERSION.SDK_INT >= 30) {
             runCatching {
@@ -886,7 +893,17 @@ object PowerManager {
                     ?.takeIf { it.isFinite() && it >= 0.0 }
             }.getOrNull()
         } else null
-        smartPacing?.let { publishSmartTarget(it.sample(fps, batteryC, thermal, headroom)) }
+        val gpuBusy = gpuLoad(context)
+        val memoryInfo = runCatching {
+            context.getSystemService(ActivityManager::class.java)?.let { manager ->
+                ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+            }
+        }.getOrNull()
+        val memoryStall = if (MemoryStall.readable) MemoryStall.now() else null
+        val memoryPressure = memoryInfo?.lowMemory == true || memoryStall == true
+        smartPacing?.let {
+            publishSmartTarget(it.sample(fps, batteryC, thermal, headroom, gpuBusy, memoryPressure))
+        }
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
         val mb = 1024L * 1024L
         val zones = sensors?.readings().orEmpty()
@@ -900,12 +917,13 @@ object PowerManager {
             "power_enabled=${ui.config.enabled} game_detected=${game != null} per_game=${ui.perGame} " +
             "smart_enabled=${ui.config.smartEnabled} smart_target_fps=$activeSmartTargetFps power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
             "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
-            "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
+            "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=$gpuBusy " +
             "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
-            "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal thermal_headroom_30s=$headroom " +
+            "chip_c=${readings.chipTempC()} battery_c=$batteryC battery_discharge_w=$dischargeWatts android_thermal_status=$thermal thermal_headroom_30s=$headroom " +
             "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
+            "ram_available_mib=${memoryInfo?.availMem?.div(mb)} android_low_memory=${memoryInfo?.lowMemory} memory_stall=$memoryStall " +
             "swap_used_mib=${mem?.swapUsedBytes?.div(mb)} gpu_mem_mib=${readings.vramBytes()?.div(mb)} " +
-            "session_refresh_hz=${SessionState.refreshHz}")
+            "session_refresh_hz=${SessionState.refreshHz} session_fps_limit=${SessionState.fpsLimit} steam_session=${SessionState.mode == SessionService.MODE_STEAM}")
     }
 
     private fun gpuLoad(context: Context): Int? {
