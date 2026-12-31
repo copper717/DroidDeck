@@ -22,11 +22,30 @@ class SmartPacingTest {
         assertEquals(30, p.sample(25.0, 40.0, 0))
     }
 
-    @Test fun thermalWarningLowersTargetWithoutRaisingAgain() {
+    @Test fun thermalWarningLowersTargetAndDelaysRecovery() {
         val p = SmartPacing(60)
         assertEquals(30, p.sample(null, 43.0, 0))
         repeat(10) { assertEquals(30, p.sample(55.0, 39.0, 0)) }
         assertEquals(30, SmartPacing(60).sample(null, null, 3))
+    }
+
+    @Test fun recoversOneTierAfterTwelveCoolWindows() {
+        val p = SmartPacing(60)
+        assertEquals(30, p.sample(null, 43.0, 0))
+        repeat(11) { assertEquals(30, p.sample(30.0, 39.0, 0)) }
+        assertEquals(40, p.sample(30.0, 39.0, 0))
+        repeat(11) { assertEquals(40, p.sample(40.0, 39.0, 0)) }
+        assertEquals(60, p.sample(40.0, 39.0, 0))
+    }
+
+    @Test fun missingThermalDataBreaksRecovery() {
+        val p = SmartPacing(40)
+        p.sample(null, 43.0, 0)
+        repeat(11) { p.sample(30.0, 39.0, 0) }
+        assertEquals(30, p.sample(30.0, 39.0, null))
+        repeat(11) { assertEquals(30, p.sample(30.0, 39.0, 0)) }
+        assertEquals(40, p.sample(30.0, 39.0, 0))
+        repeat(20) { assertEquals(40, p.sample(40.0, 39.0, 0)) }
     }
 
     @Test fun manualAndSteamKeepTheirLimit() {
