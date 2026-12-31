@@ -9,4 +9,7 @@
     <string name="remod_fw_download">فتح الإصدار الرسمي</string>
     <string name="remod_fw_import">استيراد حزمة ARM64EC المرشحة</string>
     <string name="remod_fw_refresh">تحديث التشخيص</string>
+    <string name="remod_fw_direct_download">تنزيل الإصدار المتحقق منه</string>
+    <string name="remod_fw_update_note">يضاف الإصدار إلى المكتبة دون تفعيله. عطّل الإصدار السابق قبل تفعيل الجديد. توافق Lua والإضافات غير مؤكد.</string>
+    <string name="remod_fw_import_addon">استيراد Lua أو إضافة REFramework</string>
 </resources>

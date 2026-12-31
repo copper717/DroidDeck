@@ -234,6 +234,20 @@ internal fun ReEngineModsHostPage(modifier: Modifier = Modifier) {
                 }
             }
         },
+        onDownloadFramework = {
+            if (activeGame != null && catalog != null && importer != null && !locked) {
+                busy = true
+                errorMessage = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { importer.downloadOfficialFramework(catalog) }
+                    }
+                    result.onSuccess { mods = catalog.all() }
+                        .onFailure { errorMessage = it.message ?: "Could not download verified REFramework." }
+                    busy = false
+                }
+            }
+        },
         onImportFramework = {
             if (activeGame != null && catalog != null && !locked) {
                 frameworkPicker = true
@@ -443,6 +457,7 @@ internal fun ReEngineModsPage(
     onRefreshGames: () -> Unit,
     onImportZip: () -> Unit,
     onImportFramework: () -> Unit = {},
+    onDownloadFramework: () -> Unit = {},
     onToggle: (ReEngineModEntry, Boolean) -> Unit,
     onRemove: (ReEngineModEntry) -> Unit,
     modifier: Modifier = Modifier,
@@ -842,8 +857,16 @@ internal fun ReEngineModsPage(
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ReEngineFrameworkSupport.RELEASE_URL)))
                                     }.onFailure { localError = it.message }
                                 }) { Text(stringResource(R.string.remod_fw_download)) }
+                                Button(onClick = onDownloadFramework, enabled = !busy && catalogReady, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.remod_fw_direct_download))
+                                }
+                                Text(stringResource(R.string.remod_fw_update_note), style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant)
                                 Button(onClick = onImportFramework, enabled = !busy && catalogReady) {
                                     Text(stringResource(R.string.remod_fw_import))
+                                }
+                                TextButton(onClick = onImportZip, enabled = !busy && catalogReady) {
+                                    Text(stringResource(R.string.remod_fw_import_addon))
                                 }
                             }
                             Divider(color = MaterialTheme.colorScheme.outlineVariant)

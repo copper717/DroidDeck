@@ -9,6 +9,7 @@ import java.util.zip.ZipOutputStream
 
 internal object ReEngineFrameworkSupport {
     const val RELEASE_URL = "https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01481-186a3435b7ce4ff4ac270aa9f9605436c7836786"
+    const val PACKAGE_URL = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01481-186a3435b7ce4ff4ac270aa9f9605436c7836786/REFramework.zip"
     const val PACKAGE_SHA256 = "1749cc2d172c4a8eb596b15c9f8d45f591eb6a1ae0c4c5feb4a521b2a40aa312"
     private const val MAX_PROXY_BYTES = 128L * 1024 * 1024
     private const val MAX_LOG_TAIL = 256 * 1024

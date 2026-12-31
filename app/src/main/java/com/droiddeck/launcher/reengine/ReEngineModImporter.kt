@@ -6,6 +6,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import java.util.UUID
 import java.util.zip.ZipFile
 
@@ -26,8 +29,28 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
         val preview: ReEngineModArchive.Inspection,
     )
 
-    fun import(uri: Uri, catalog: ReEngineModCatalog, frameworkOnly: Boolean = false): ImportResult {
-        val originalName = queryDisplayName(uri)
+    fun import(uri: Uri, catalog: ReEngineModCatalog, frameworkOnly: Boolean = false): ImportResult =
+        importArchive(queryDisplayName(uri), catalog, frameworkOnly) {
+            resolver.openInputStream(uri) ?: error("Android could not open the selected file")
+        }
+
+    fun downloadOfficialFramework(catalog: ReEngineModCatalog): ImportResult {
+        val connection = URL(ReEngineFrameworkSupport.PACKAGE_URL).openConnection() as HttpsURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            return importArchive("REFramework.zip", catalog, true) {
+                require(connection.responseCode == 200) { "REFramework download failed: HTTP ${connection.responseCode}" }
+                connection.inputStream
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun importArchive(
+        originalName: String, catalog: ReEngineModCatalog, frameworkOnly: Boolean, openSource: () -> InputStream,
+    ): ImportResult {
         val extension = originalName.substringAfterLast('.', "").lowercase()
         require(extension in setOf("zip", "rar", "7z")) { "Choose a ZIP, RAR or 7z mod archive" }
 
@@ -38,9 +61,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
         val archive = ReEngineModStorage.archiveFile(appContext, catalogGameKey, id)
         val download = File(archiveDirectory, "$id.import")
         try {
-            val input = resolver.openInputStream(uri)
-                ?: throw IllegalArgumentException("Android could not open the selected file")
-            input.use { source ->
+            openSource().use { source ->
                 FileOutputStream(download).use { destination ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var copied = 0L
@@ -48,8 +69,8 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
                         val read = source.read(buffer)
                         if (read < 0) break
                         copied += read
-                        require(copied <= MAX_ARCHIVE_BYTES) {
-                            "Mod archive is larger than the 2 GiB import limit"
+                        require(copied <= if (frameworkOnly) MAX_FRAMEWORK_BYTES else MAX_ARCHIVE_BYTES) {
+                            "Archive exceeds the permitted import size"
                         }
                         destination.write(buffer, 0, read)
                     }
@@ -68,8 +89,8 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
             }
             val preview = ReEngineModArchive.inspect(archive)
             val thumbnail = extractThumbnail(archive, ReEngineModStorage.thumbnailFile(appContext, catalogGameKey, id))
-            val compatibility = ReEngineModCompatibility.analyze(preview.files)
             val installation = ReEngineModInstallEngine.analyze(archive, gameName)
+            val compatibility = ReEngineModCompatibility.analyze(installation.files)
             val title = if (frameworkOnly) "REFramework (ARM64EC)" else originalName.substringBeforeLast('.').ifBlank { "RE Engine Mod" }
             val entry = ReEngineModEntry(
                 id = id,
@@ -151,6 +172,7 @@ internal class ReEngineModImporter(context: Context, gameKey: String, private va
     }
 
     private companion object {
+        const val MAX_FRAMEWORK_BYTES = 128L * 1024 * 1024
         const val MAX_ARCHIVE_BYTES = 2L * 1024 * 1024 * 1024
     }
 }

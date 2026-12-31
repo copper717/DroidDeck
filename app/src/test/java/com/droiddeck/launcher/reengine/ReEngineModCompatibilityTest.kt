@@ -29,6 +29,13 @@ class ReEngineModCompatibilityTest {
     }
 
     @Test
+    fun recognizedFrameworkPluginRequiresReviewRatherThanBeingBlocked() {
+        val result = ReEngineModCompatibility.analyze(listOf("reframework/plugins/Loader.DLL"))
+        assertEquals(ReEngineModCompatibility.Status.REVIEW, result.status)
+        assertTrue(result.reason.contains("unverified"))
+    }
+
+    @Test
     fun detectsWindowsExtensionsCaseInsensitively() {
         val result = ReEngineModCompatibility.analyze(listOf("plugins/Loader.DLL"))
 

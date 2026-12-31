@@ -107,6 +107,29 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun frameworkPluginRequiresProxyAndCanBeRemoved() {
+        val archive = zip("Mod/reframework/plugins/example.dll", "Mod/reframework/autorun/example.lua")
+        val gameDir = gameWithBasePak()
+        val plugin = File(gameDir, "reframework/plugins/example.dll")
+        try {
+            assertTrue(ReEngineModInstallEngine.analyze(archive).installableNow)
+            assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.install(archive, gameDir, "plugin")
+            }
+            assertFalse(plugin.exists())
+            File(gameDir, "dinput8.dll").writeText("proxy fixture")
+            ReEngineModInstallEngine.install(archive, gameDir, "plugin")
+            assertTrue(plugin.isFile)
+            ReEngineModInstallEngine.uninstall(gameDir, "plugin")
+            assertFalse(plugin.exists())
+            assertTrue(File(gameDir, "dinput8.dll").isFile)
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun corruptBackupIsNeverRestored() {
         val archive = zip("natives/x64/mod.bin")
         val gameDir = gameWithBasePak()

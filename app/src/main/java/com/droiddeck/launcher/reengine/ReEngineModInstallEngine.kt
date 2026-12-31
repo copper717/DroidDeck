@@ -36,7 +36,7 @@ internal object ReEngineModInstallEngine {
         }
         val hasWindowsLoader = lowerPaths.any {
             it.substringAfterLast('.', "") in setOf("dll", "exe", "asi", "bat", "cmd", "ps1", "msi") &&
-                it != "dinput8.dll" && it !in VR_DLLS
+                it != "dinput8.dll" && it !in VR_DLLS && !ReEngineModCompatibility.isFrameworkPlugin(it)
         }
         val requirements = buildList {
             if (hasFrameworkLayout) add("REFramework (dinput8.dll) under Proton")
@@ -76,6 +76,13 @@ internal object ReEngineModInstallEngine {
 
         val analysis = analyze(archive, gameName)
         require(analysis.installableNow) { analysis.explanation }
+
+        if (analysis.files.any(ReEngineModCompatibility::isFrameworkPlugin) &&
+            analysis.files.none { it.equals("dinput8.dll", true) }) {
+            require(resolveExistingCase(gameDir, "dinput8.dll").isFile) {
+                "Enable the compatible REFramework proxy before installing native plugins."
+            }
+        }
 
         val stateDir = File(gameDir, STATE_DIRECTORY)
         require(stateDir.exists() || stateDir.mkdirs()) { "Could not create mod-manager state directory" }
