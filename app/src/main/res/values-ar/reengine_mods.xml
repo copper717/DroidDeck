@@ -56,4 +56,5 @@
     <string name="remod_log_files">ملفات السجل</string>
     <string name="remod_no_logs">لم يتم العثور على سجلات REFramework. شغّل اللعبة ثم حدّث التشخيص.</string>
     <string name="remod_fw_exception">السجل الأخير: رُصد خطأ أثناء التشغيل</string>
+    <string name="remod_export_folder">حفظ المجلد كملف ZIP</string>
 </resources>

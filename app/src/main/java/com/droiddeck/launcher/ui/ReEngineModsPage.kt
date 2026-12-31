@@ -485,9 +485,12 @@ internal fun ReEngineModsPage(
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val file = ReEngineGameFiles.checked(File(root), File(source))
-                        require(file.isFile) { "The selected file is unavailable." }
+                        require(file.isFile || file.isDirectory) { "The selected item is unavailable." }
                         val output = context.contentResolver.openOutputStream(uri, "w") ?: error(exportFailure)
-                        output.use { ReEngineGameFiles.copyTo(File(root), file, it) }
+                        output.use {
+                            if (file.isDirectory) ReEngineGameFiles.zipFolder(File(root), file, it)
+                            else ReEngineGameFiles.copyTo(File(root), file, it)
+                        }
                     }
                 }
                 result.onSuccess { localInfo = exportedMessage }
@@ -503,7 +506,7 @@ internal fun ReEngineModsPage(
         localInfo = null
         exportRoot = game.folder.absolutePath
         exportFile = file.absolutePath
-        runCatching { exportPicker.launch(file.name) }.onFailure {
+        runCatching { exportPicker.launch(if (file.isDirectory) "${file.name}.zip" else file.name) }.onFailure {
             exportRoot = null
             exportFile = null
             localError = it.message ?: exportFailure
@@ -779,6 +782,11 @@ internal fun ReEngineModsPage(
                                 TextButton(onClick = { copy(folder.absolutePath) }) { Text(stringResource(R.string.remod_copy_path)) }
                                 IconButton(onClick = { browseRefresh++ }, enabled = !loading) {
                                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.remod_refresh_files))
+                                }
+                            }
+                            if (folder != root) {
+                                TextButton(onClick = { export(folder) }, enabled = !busy && !exporting && exportRoot == null && !loading) {
+                                    Text(stringResource(R.string.remod_export_folder))
                                 }
                             }
                             when {

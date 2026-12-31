@@ -56,4 +56,5 @@
     <string name="remod_log_files">Log files</string>
     <string name="remod_no_logs">No REFramework logs found. Run the game, then refresh diagnostics.</string>
     <string name="remod_fw_exception">Last log: runtime exception detected</string>
+    <string name="remod_export_folder">Export folder as ZIP</string>
 </resources>

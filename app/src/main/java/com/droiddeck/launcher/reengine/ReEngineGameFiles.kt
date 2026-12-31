@@ -2,6 +2,9 @@ package com.droiddeck.launcher.reengine
 
 import java.io.File
 import java.io.OutputStream
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal object ReEngineGameFiles {
     fun checked(root: File, file: File): File {
@@ -34,6 +37,31 @@ internal object ReEngineGameFiles {
         val source = checked(root, file)
         require(source.isFile) { "The selected file is unavailable." }
         source.inputStream().use { it.copyTo(output) }
+    }
+
+    fun zipFolder(root: File, folder: File, output: OutputStream) {
+        val source = checked(root, folder)
+        require(source.isDirectory && source != root.canonicalFile) { "Select a subfolder to export." }
+        ZipOutputStream(output).use { zip ->
+            fun add(directory: File) {
+                for (entry in directory.listFiles() ?: error("Could not read $directory")) {
+                    if (Files.isSymbolicLink(entry.toPath())) continue
+                    val file = checked(root, entry)
+                    require(file.toPath().startsWith(source.toPath())) { "Folder entry escapes export directory." }
+                    val name = file.relativeTo(source).invariantSeparatorsPath
+                    if (file.isDirectory) {
+                        zip.putNextEntry(ZipEntry("$name/"))
+                        zip.closeEntry()
+                        add(file)
+                    } else if (file.isFile) {
+                        zip.putNextEntry(ZipEntry(name))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+            }
+            add(source)
+        }
     }
 
     fun canPreview(file: File): Boolean =

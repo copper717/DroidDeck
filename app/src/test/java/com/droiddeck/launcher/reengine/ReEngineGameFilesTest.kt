@@ -39,6 +39,27 @@ class ReEngineGameFilesTest {
         assertArrayEquals(bytes, file.readBytes())
     }
 
+    @Test fun exportsFolderAsZipWithoutFollowingLinks() {
+        val root = temp.newFolder("game")
+        val folder = File(root, "logs").apply { mkdir() }
+        File(folder, "empty").mkdir()
+        File(folder, "framework.log").writeText("log")
+        val outside = temp.newFile("outside").apply { writeText("private") }
+        Files.createSymbolicLink(File(folder, "outside").toPath(), outside.toPath())
+        val output = ByteArrayOutputStream()
+        ReEngineGameFiles.zipFolder(root, folder, output)
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(output.toByteArray().inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+        assertEquals(mapOf("empty/" to "", "framework.log" to "log"), entries)
+        assertEquals("log", File(folder, "framework.log").readText())
+        assertTrue(runCatching { ReEngineGameFiles.zipFolder(root, root, ByteArrayOutputStream()) }.isFailure)
+    }
+
     @Test fun siblingAndExternalSymbolicLinksCannotBeOpenedOrExported() {
         val root = temp.newFolder("game")
         val neighbor = temp.newFolder("game-other")
