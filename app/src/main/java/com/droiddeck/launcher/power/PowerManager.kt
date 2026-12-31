@@ -73,7 +73,6 @@ object PowerManager {
     private const val TICK_MS = 250L
     private const val SECOND_MS = 1000L
     private const val REFUSED_LIMIT = 3
-    private const val GPU_PRESSURE = 0.5
     private const val GPU_FLOOR = 0.35
     private const val FAN_FALLBACK = 50
     private const val CPU_FLOOR = 0.35
@@ -123,6 +122,7 @@ object PowerManager {
 
     private var game: String? = null
     private var governor: AutoGovernor? = null
+    private var lastLearned: List<Int>? = null
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
@@ -565,6 +565,15 @@ object PowerManager {
             PowerMode.CUSTOM -> custom(hw, config)
         }
         val limitsApplied = applyLimits(hw, w, wanted)
+        if (scene == PowerScene.GAME && config.mode == PowerMode.AUTO) {
+            governor?.let { g ->
+                if (!limitsApplied) g.reset()
+                else if (g.learningReady && g.ceilings.toList() != lastLearned) {
+                    PowerStore.saveLearned(context, game, config.targetFps, config.bias, g.ceilings)
+                    lastLearned = g.ceilings.toList()
+                }
+            }
+        }
         applyGovernor(context, hw, w, if (config.mode == PowerMode.CUSTOM) config.governor else null)
         applyDeviceMode(context, w, config.performanceMode)
         // The vendor stops the fan shortly after the screen goes off, and any fan write starts it again, so sleep leaves
@@ -690,11 +699,10 @@ object PowerManager {
             val floor = IntArray(count) { autoFloor(hw, it, bound[it]) }
             val learned = PowerStore.learned(context, game, config.targetFps, config.bias)
             val initial = if (learned != null && learned.size == count) learned else bound.copyOf()
+            lastLearned = learned?.toList()
             AutoGovernor(bound, floor, initial).also { governor = it }
         }
-        if (g.tick(sample(hw, g.ceilings), config.targetFps, config.bias, config.batteryLimitC)) {
-            PowerStore.saveLearned(context, game, config.targetFps, config.bias, g.ceilings)
-        }
+        g.tick(sample(context, hw, g.ceilings, config.targetFps), config.targetFps, config.bias, config.batteryLimitC)
         ui.status = g.status
         ui.ceilings = g.ceilings.toList()
         return limitsFor(hw, outer, g.ceilings)
@@ -753,19 +761,27 @@ object PowerManager {
         return PowerClamp.limits(hw, outer, Limits(cpu, gpu))
     }
 
-    private fun sample(hw: Hardware, ceilings: IntArray): AutoSample {
+    private fun sample(context: Context, hw: Hardware, ceilings: IntArray, target: Int): AutoSample {
         val window = buckets.toList()
-        val target = ui.config.targetFps
         val late = if (window.isEmpty()) 0.0 else window.count { it < target * 0.9 }.toDouble() / window.size
         val pressure = DoubleArray(ceilings.size) { i ->
             if (i < hw.clusters.size) {
                 val c = hw.clusters[i]
-                val cur = RealSysFs.read(PowerNodes.curFreq(c.policy))?.toIntOrNull() ?: 0
-                (cur.toDouble() / c.stepsKhz[ceilings[i].coerceIn(0, c.top)]).coerceIn(0.0, 1.0)
-            } else GPU_PRESSURE
+                val cur = RealSysFs.read(PowerNodes.curFreq(c.policy))?.toIntOrNull()
+                AutoGovernor.pressure(cur, c.stepsKhz[ceilings[i].coerceIn(0, c.top)])
+            } else gpuLoad(context)?.div(100.0) ?: 0.5
         }
         val fps = if (window.isEmpty()) 0.0 else window.average()
-        return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC)
+        return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC,
+            systemThermalHot = ui.live.thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+    }
+
+    private fun gpuLoad(context: Context): Int? {
+        val feed = File(context.filesDir, "session/sys/kgsl-3d0/perf_now")
+        val age = System.currentTimeMillis() - feed.lastModified()
+        val percent = if (age in 0L..3000L) MangoReadings.leadingNumber(feed) else null
+        return (percent?.takeIf { it in 0.0..100.0 }
+            ?: MangoReadings.leadingNumber(File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"))?.takeIf { it in 0.0..100.0 })?.toInt()
     }
 
     private fun applyLimits(hw: Hardware, w: PowerWriter, wanted: Limits): Boolean {
@@ -952,8 +968,9 @@ object PowerManager {
         } else null
         val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
+        val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
         if (mode == LiveReadMode.THERMAL_ONLY) {
-            return PowerLive(socC = soc, batteryC = batteryC)
+            return PowerLive(socC = soc, batteryC = batteryC, thermalStatus = status)
         }
         val frames = buckets.toList().takeLast(4)
         val fps = if (frames.isEmpty()) 0.0 else frames.average()
@@ -962,7 +979,6 @@ object PowerManager {
         val w = writer
         val info = fanInfo
         val fan = if (w != null && info != null) PowerFan.readPercent(w, info) else null
-        val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
         val bm = context.getSystemService(BatteryManager::class.java)
         val currentNow = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.takeIf { it != Int.MIN_VALUE }
         // Reuse the HUD's sensor selection for the page. The governor and fan still use the

@@ -121,4 +121,31 @@ class PowerGovernorTest {
         assertTrue(g.ceilings.all { it <= 6 })
         assertTrue(g.tick(AutoSample(40.0, 0.5, doubleArrayOf(1.0, 1.0), 60.0, batteryC = 38.0), 60, Bias.MAX, batteryLimitC = 40))
     }
+
+    @Test fun androidSevereThermalStatusBlocksRaisingWithoutSensorTemperature() {
+        val g = AutoGovernor(intArrayOf(10), intArrayOf(2), initial = intArrayOf(6))
+        repeat(AutoGovernor.THERMAL_HOLD_S) {
+            g.tick(AutoSample(20.0, 1.0, doubleArrayOf(1.0), 0.0, systemThermalHot = true), 60, Bias.MAX)
+        }
+        assertEquals(AutoStatus.THERMAL, g.status)
+        assertEquals(5, g.ceilings[0])
+    }
+
+    @Test fun learningRequiresSustainedFramesAndClearsOnHeat() {
+        val g = AutoGovernor(intArrayOf(2), intArrayOf(2))
+        repeat(AutoGovernor.LEARNING_STEADY_S - 1) { g.tick(ok(), 60, Bias.EVEN) }
+        assertEquals(false, g.learningReady)
+        g.tick(ok(), 60, Bias.EVEN)
+        assertTrue(g.learningReady)
+        g.tick(AutoSample(60.0, 0.0, doubleArrayOf(1.0), 92.0), 60, Bias.EVEN)
+        assertEquals(false, g.learningReady)
+    }
+
+    @Test fun actualGpuPressurePrioritizesGpuWhileBehind() {
+        val g = AutoGovernor(intArrayOf(10, 10, 8), intArrayOf(0, 0, 0), initial = intArrayOf(4, 4, 4))
+        g.tick(slow(doubleArrayOf(0.2, 0.6, 0.98)), 60, Bias.EVEN)
+        assertEquals(listOf(4, 4, 5), g.ceilings.toList())
+        assertEquals(0.5, AutoGovernor.pressure(null, 100), 0.0)
+        assertEquals(0.8, AutoGovernor.pressure(80, 100), 0.001)
+    }
 }

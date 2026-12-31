@@ -15,6 +15,7 @@ enum class AutoStatus { WARMING_UP, HOLDING, RAISING, LOWERING, UNREACHABLE, THE
  */
 class AutoSample(
     val fps: Double, val lateFraction: Double, val pressure: DoubleArray, val tempC: Double, val batteryC: Double? = null,
+    val systemThermalHot: Boolean = false,
 )
 
 /**
@@ -45,6 +46,9 @@ class AutoGovernor(
     private var lastCutFrom = 0
     private var hotFor = 0
 
+    val learningReady: Boolean
+        get() = steady >= LEARNING_STEADY_S && settle == 0 && status != AutoStatus.THERMAL
+
     fun reset(target: Boolean = false) {
         steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1; hotFor = 0
         if (target) for (i in ceilings.indices) learnedFloor[i] = floors[i]
@@ -57,7 +61,7 @@ class AutoGovernor(
      */
     fun tick(sample: AutoSample, targetFps: Int, bias: Bias, batteryLimitC: Int? = null): Boolean {
         val batteryHot = batteryLimitC != null && sample.batteryC != null && sample.batteryC >= batteryLimitC
-        if (sample.tempC >= thermalGuardC || batteryHot) {
+        if (sample.tempC >= thermalGuardC || batteryHot || sample.systemThermalHot) {
             steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1
             status = AutoStatus.THERMAL
             hotFor++
@@ -136,5 +140,10 @@ class AutoGovernor(
         const val UNREACHABLE_S = 10
         const val ROOMY_PRESSURE = 0.4
         const val MIN_FPS = 1.0
+        const val LEARNING_STEADY_S = 15
+
+        fun pressure(current: Int?, ceiling: Int): Double =
+            if (current == null || current <= 0 || ceiling <= 0) 0.5
+            else (current.toDouble() / ceiling).coerceIn(0.0, 1.0)
     }
 }
