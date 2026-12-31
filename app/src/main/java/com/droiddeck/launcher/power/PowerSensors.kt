@@ -36,5 +36,13 @@ internal class PowerSensors(private val privileged: SysFs?) {
 
         internal fun hottest(readings: List<ZoneReading>): Double? =
             readings.mapNotNull { it.celsius }.maxOrNull()
+
+        // Named hardware trip nodes may report a fixed threshold instead of a live temperature.
+        // Classify them for diagnostics only: the privileged safety guard still sees every reading.
+        internal fun hardwareTrip(reading: ZoneReading): Boolean =
+            reading.type.matches(Regex("^(cpu|gpu)-hw-trip(-[0-9]+)?$"))
+
+        internal fun hottestMeasured(readings: List<ZoneReading>): Double? =
+            hottest(readings.filterNot(::hardwareTrip))
     }
 }

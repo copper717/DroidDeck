@@ -822,6 +822,8 @@ object PowerManager {
         val mb = 1024L * 1024L
         val zones = sensors?.readings().orEmpty()
         val hottest = PowerSensors.hottest(zones)
+        val measured = PowerSensors.hottestMeasured(zones)
+        val tripZones = zones.filter { PowerSensors.hardwareTrip(it) }.joinToString(",") { "${it.zone}:${it.type}:${it.raw}:${it.celsius}" }
         val topZones = zones.filter { it.celsius != null }.sortedByDescending { it.celsius }.take(6)
             .joinToString(",") { "${it.zone}:${it.type}:${it.raw}:${it.celsius}" }
         Log.i(TAG, "performance_sample window_ms=${if (fps != null) elapsed else null} game_fps=$fps " +
@@ -830,7 +832,7 @@ object PowerManager {
             "power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
             "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
             "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
-            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
+            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
             "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal " +
             "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
             "swap_used_mib=${mem?.swapUsedBytes?.div(mb)} gpu_mem_mib=${readings.vramBytes()?.div(mb)} " +
