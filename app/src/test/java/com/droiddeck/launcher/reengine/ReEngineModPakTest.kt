@@ -47,6 +47,21 @@ class ReEngineModPakTest {
    assertTrue(table.getLong(72) > table.getLong(24))
   }finally{output.delete();z.delete();a.delete()}
  }
+ @Test fun patchSlotNamesAreBounded(){
+  assertEquals(999,ReEngineModPak.slotOf(ReEngineModPak.patchName(999)))
+  assertTrue(runCatching{ReEngineModPak.patchName(1000)}.isFailure)
+ }
+ @Test fun rejectsExhaustedSlotsWithoutChangingGame(){
+  val game=Files.createTempDirectory("game").toFile()
+  val mod=zip("extra.pak")
+  try{
+   File(game,ReEngineModPak.BASE).writeText("base")
+   val last=File(game,ReEngineModPak.patchName(999)).apply{writeText("last")}
+   assertTrue(runCatching{ReEngineModInstallEngine.install(mod,game,"full")}.isFailure)
+   assertEquals("last",last.readText())
+   assertFalse(File(game,"re_chunk_000.pak.patch_1000.pak").exists())
+  }finally{mod.delete();game.deleteRecursively()}
+ }
  @Test fun hashMatchesMurmur3(){assertEquals(0xb5032b8c.toInt(),ReEngineModPak.hash("natives/x64/a.tex"))}
  @Test fun installsLooseNativesWithOriginalPakInvalidationAndPatchPaksInOrder(){
   val game=Files.createTempDirectory("game").toFile()

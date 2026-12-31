@@ -119,6 +119,7 @@ internal object ReEngineModInstallEngine {
                     .put("path", relative)
                     .put("archivePath", archivePath)
                     .put("hadOriginal", hadOriginal)
+                    .put("originalSha256", if (hadOriginal) sha256(backup) else JSONObject.NULL)
                     .put("installedSha256", sha256(staged)))
             }
 
@@ -208,9 +209,7 @@ internal object ReEngineModInstallEngine {
                 }
                 val hadOriginal = record.optBoolean("hadOriginal")
                 val backup = safeChild(backupDir, relative)
-                if (hadOriginal) require(backup.isFile) {
-                    "Original backup missing for $relative; refusing destructive uninstall."
-                }
+                if (hadOriginal) requireOriginalBackup(record, backup, relative)
                 val staged = safeChild(stageDir, relative)
                 require(staged.parentFile?.exists() == true || staged.parentFile?.mkdirs() == true) {
                     "Could not stage installed file $relative"
@@ -361,6 +360,7 @@ internal object ReEngineModInstallEngine {
             val target = safeChild(gameDir, relative)
             val expectedHash = record.getString("installedSha256")
             val backup = safeChild(backupDir, relative)
+            if (record.optBoolean("hadOriginal")) requireOriginalBackup(record, backup, relative)
             if (target.isFile && sha256(target) == expectedHash) {
                 if (record.optBoolean("hadOriginal")) {
                     require(backup.isFile) { "Cannot recover original file; backup missing for $relative" }
@@ -438,15 +438,13 @@ internal object ReEngineModInstallEngine {
                 require(resolveExistingCase(gameDir, ReEngineModPak.BASE).isFile) { "${ReEngineModPak.BASE} was not found; this does not look like a supported RE Engine game." }
                 val existingSlots = gameDir.listFiles().orEmpty().mapNotNull { ReEngineModPak.slotOf(it.name) }
                 var slot = (existingSlots.maxOrNull() ?: 0) + 1
-                fun nextSlot(): String {
-                    while (resolveExistingCase(gameDir, ReEngineModPak.patchName(slot)).exists()) slot++
-                    return ReEngineModPak.patchName(slot++)
-                }
+                require(paks.size <= ReEngineModPak.MAX_PATCH_SLOT - slot + 1) { "No free RE Engine patch slots remain." }
+                fun nextSlot(): String = ReEngineModPak.patchName(slot++)
                 for (index in paks.sortedBy { names[it].lowercase() }) {
                     val staged = "pak/$index.pak"
                     val stagedPak = extract(index, staged)
                     try {
-                        ReEngineModPakInvalidator.inspect(stagedPak, emptyList())
+                        require(ReEngineModPakInvalidator.inspect(stagedPak, emptyList()).entryCount > 0) { "Empty mod PAK archive" }
                     } catch (error: Exception) {
                         throw IllegalArgumentException(
                             "Mod PAK '${names[index]}' is not a supported KPKA v4 archive: ${error.message}",
@@ -579,11 +577,20 @@ internal object ReEngineModInstallEngine {
         }
     }
 
+    private fun requireOriginalBackup(record: JSONObject, backup: File, relative: String) {
+        require(backup.isFile) { "Original backup missing for $relative; refusing destructive operation." }
+        if (!record.isNull("originalSha256")) {
+            require(sha256(backup) == record.getString("originalSha256")) {
+                "Original backup checksum mismatch for $relative; backup and game files preserved."
+            }
+        }
+    }
+
     private fun requireNoLaterPatchOwner(gameDir: File, stateDir: File, modId: String, relative: String) {
-        var slot = ReEngineModPak.slotOf(relative) ?: return
-        while (true) {
-            val next = resolveExistingCase(gameDir, ReEngineModPak.patchName(++slot))
-            if (!next.isFile) return
+        val slot = ReEngineModPak.slotOf(relative) ?: return
+        for (next in gameDir.listFiles().orEmpty()) {
+            val later = ReEngineModPak.slotOf(next.name) ?: continue
+            if (later <= slot || !next.isFile) continue
             val owner = findOtherModOwner(stateDir, modId, next.name)
             require(owner == null) { "Disable $owner first: it was installed after this mod." }
         }

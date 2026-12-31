@@ -107,6 +107,28 @@ class ReEngineModInstallAnalysisTest {
     }
 
     @Test
+    fun corruptBackupIsNeverRestored() {
+        val archive = zip("natives/x64/mod.bin")
+        val gameDir = gameWithBasePak()
+        val target = File(gameDir, "natives/x64/mod.bin")
+        target.parentFile?.mkdirs()
+        target.writeText("original")
+        try {
+            ReEngineModInstallEngine.install(archive, gameDir, "test-mod")
+            val backup = File(gameDir, ".droiddeck-modmanager/backups/test-mod/natives/x64/mod.bin")
+            backup.writeText("damaged")
+            assertThrows(IllegalArgumentException::class.java) {
+                ReEngineModInstallEngine.uninstall(gameDir, "test-mod")
+            }
+            assertEquals(listOf<Byte>(1, 2, 3), target.readBytes().toList())
+            assertEquals("damaged", backup.readText())
+        } finally {
+            archive.delete()
+            gameDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun conflictExplainsWhichInstalledModOwnsTheFile() {
         val archive = zip("natives/x64/objectroot/scene/system/_masters.scn.19")
         val gameDir = gameWithBasePak()

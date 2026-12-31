@@ -18,7 +18,12 @@ internal object ReEngineModPak {
 
     private val patch = Regex("re_chunk_000\\.pak\\.patch_(\\d{3})\\.pak", RegexOption.IGNORE_CASE)
 
-    fun patchName(slot: Int) = "$BASE.patch_${slot.toString().padStart(3, '0')}.pak"
+    const val MAX_PATCH_SLOT = 999
+
+    fun patchName(slot: Int): String {
+        require(slot in 0..MAX_PATCH_SLOT) { "Invalid RE Engine patch slot: $slot" }
+        return "$BASE.patch_${slot.toString().padStart(3, '0')}.pak"
+    }
     fun slotOf(name: String): Int? = patch.matchEntire(name)?.groupValues?.get(1)?.toInt()
 
     fun write(out: File, files: List<Pair<String, File>>) {
