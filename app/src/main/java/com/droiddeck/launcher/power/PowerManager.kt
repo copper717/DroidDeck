@@ -804,10 +804,17 @@ object PowerManager {
         val thermal = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
         val mb = 1024L * 1024L
+        val zones = sensors?.readings().orEmpty()
+        val hottest = PowerSensors.hottest(zones)
+        val topZones = zones.filter { it.celsius != null }.sortedByDescending { it.celsius }.take(6)
+            .joinToString(",") { "${it.zone}:${it.type}:${it.raw}:${it.celsius}" }
         Log.i(TAG, "performance_sample window_ms=${if (fps != null) elapsed else null} game_fps=$fps " +
             "scene=$scene mode=${if (config.enabled) config.mode else "off"} target_fps=${config.targetFps} " +
+            "power_enabled=${ui.config.enabled} game_detected=${game != null} per_game=${ui.perGame} " +
+            "power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
+            "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
             "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
-            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=${sensors?.socC()} " +
+            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
             "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal " +
             "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
             "swap_used_mib=${mem?.swapUsedBytes?.div(mb)} gpu_mem_mib=${readings.vramBytes()?.div(mb)} " +

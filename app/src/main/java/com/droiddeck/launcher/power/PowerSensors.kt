@@ -2,33 +2,39 @@ package com.droiddeck.launcher.power
 
 import java.io.File
 
-/**
- * The chip's temperature from the CPU and GPU thermal zones. The sensor the rest of the app uses can be closed to apps
- * by SELinux (it is on some handhelds), and every refused read is logged, so this picks zones an app may read and
- * falls back to the privileged reader only when there are none.
- */
 internal class PowerSensors(private val privileged: SysFs?) {
-    private val zones: List<String>
+    internal data class ZoneReading(val zone: String, val type: String, val raw: Int?, val celsius: Double?)
+    private data class Zone(val name: String, val type: String, val path: String)
+    private val zones: List<Zone>
     private val direct: Boolean
 
     init {
         val all = File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }.orEmpty()
-            .mapNotNull { z -> RealSysFs.read("${z.path}/type")?.let { type -> type to "${z.path}/temp" } }
-            .filter { (type, _) -> SOC.any { type.startsWith(it) } }
-            .map { it.second }
-        val readable = all.filter { RealSysFs.read(it)?.toIntOrNull() != null }
+            .mapNotNull { z -> RealSysFs.read("${z.path}/type")?.let { Zone(z.name, it, "${z.path}/temp") } }
+            .filter { zone -> SOC.any { zone.type.startsWith(it) } }
+        val readable = all.filter { RealSysFs.read(it.path)?.toIntOrNull() != null }
         direct = readable.isNotEmpty()
         zones = if (direct) readable else all
     }
 
-    fun socC(): Double? {
-        val values = if (direct) zones.mapNotNull { RealSysFs.read(it)?.toIntOrNull() }
-        else privileged?.readMany(zones)?.values?.mapNotNull { it?.toIntOrNull() }.orEmpty()
-        val hottest = values.filter { it in 1..200_000 }.maxOrNull() ?: return null
-        return if (hottest > 1000) hottest / 1000.0 else hottest.toDouble()
+    fun readings(): List<ZoneReading> {
+        val values = if (direct) RealSysFs.readMany(zones.map { it.path })
+            else privileged?.readMany(zones.map { it.path }).orEmpty()
+        return zones.map { zone ->
+            val raw = values[zone.path]?.toIntOrNull()
+            ZoneReading(zone.name, zone.type, raw, celsius(raw))
+        }
     }
 
-    private companion object {
-        val SOC = listOf("cpu-", "cpuss", "cpu", "gpuss", "gpu")
+    fun socC(): Double? = hottest(readings())
+
+    companion object {
+        private val SOC = listOf("cpu-", "cpuss", "cpu", "gpuss", "gpu")
+
+        internal fun celsius(raw: Int?): Double? =
+            raw?.takeIf { it in 1..200_000 }?.let { if (it > 1000) it / 1000.0 else it.toDouble() }
+
+        internal fun hottest(readings: List<ZoneReading>): Double? =
+            readings.mapNotNull { it.celsius }.maxOrNull()
     }
 }
