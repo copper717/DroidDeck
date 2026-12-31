@@ -72,6 +72,7 @@ object PowerManager {
     private const val TAG = "PowerManager"
     private const val TICK_MS = 250L
     private const val SECOND_MS = 1000L
+    private const val TELEMETRY_MS = 10_000L
     private const val REFUSED_LIMIT = 3
     private const val GPU_FLOOR = 0.35
     private const val FAN_FALLBACK = 50
@@ -123,6 +124,8 @@ object PowerManager {
     private var game: String? = null
     private var governor: AutoGovernor? = null
     private var lastLearned: List<Int>? = null
+    private var telemetryAt = 0L
+    private var telemetryFrames: Long? = null
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
@@ -241,6 +244,8 @@ object PowerManager {
             buckets.clear()
         }
         post {
+            telemetryAt = 0L
+            telemetryFrames = null
             floorSettled = false
             decision = decision ?: PowerStore.foreignChoice(context)
             recover(context)
@@ -500,6 +505,8 @@ object PowerManager {
         }
         val activeGame = currentGame()
         if (activeGame != game) {
+            telemetryAt = 0L
+            telemetryFrames = null
             if (saved != null) restore(context, endPause = false)
             reloadConfig()
         }
@@ -536,6 +543,8 @@ object PowerManager {
         if (liveMode != LiveReadMode.NONE) {
             ui.live = readLive(context, liveMode, needBatteryC = config.mode == PowerMode.AUTO)
         }
+        if (!suspended && gameRunning()) runCatching { logTelemetry(context, config, scene) }
+        else { telemetryAt = 0L; telemetryFrames = null }
         // With Power off, the one thing still written is a GPU floor the vendor left near the top.
         val floor = !floorSettled && scene == PowerScene.NONE && !ui.config.enabled && !suspended && ui.paused == null &&
             !ui.foreignPending && decision != ForeignChoice.READ_ONLY && sessionShown() && screenOn(context)
@@ -774,6 +783,35 @@ object PowerManager {
         val fps = if (window.isEmpty()) 0.0 else window.average()
         return AutoSample(fps, late, pressure, ui.live.socC ?: 0.0, ui.live.batteryC,
             systemThermalHot = ui.live.thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+    }
+
+    private fun logTelemetry(context: Context, config: PowerConfig, scene: PowerScene) {
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - telemetryAt
+        if (telemetryAt != 0L && elapsed < TELEMETRY_MS) return
+        val frames = runCatching { WaylandCompositor.gameFrameCount() }.getOrNull()
+        val previous = telemetryFrames
+        val fps = if (frames != null && previous != null && frames >= previous && elapsed in TELEMETRY_MS..(2 * TELEMETRY_MS))
+            (frames - previous) * 1000.0 / elapsed else null
+        telemetryAt = now
+        telemetryFrames = frames
+        val readings = temperatureReadings ?: MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context))
+            .also { temperatureReadings = it }
+        val mem = readings.memory()
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
+        val thermal = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
+        val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
+        val mb = 1024L * 1024L
+        Log.i(TAG, "performance_sample window_ms=${if (fps != null) elapsed else null} game_fps=$fps " +
+            "scene=$scene mode=${if (config.enabled) config.mode else "off"} target_fps=${config.targetFps} " +
+            "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
+            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=${sensors?.socC()} " +
+            "chip_c=${readings.chipTempC()} battery_c=$batteryC android_thermal_status=$thermal " +
+            "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
+            "swap_used_mib=${mem?.swapUsedBytes?.div(mb)} gpu_mem_mib=${readings.vramBytes()?.div(mb)} " +
+            "session_refresh_hz=${SessionState.refreshHz}")
     }
 
     private fun gpuLoad(context: Context): Int? {
