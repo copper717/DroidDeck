@@ -1,0 +1,38 @@
+package com.droiddeck.launcher.power
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SmartPacingTest {
+    @Test fun learnsThenDropsOnlyAfterThreeMissedWindows() {
+        val p = SmartPacing(60)
+        repeat(2) { assertEquals(0, p.sample(56.0, 38.0, 0)) }
+        assertEquals(60, p.sample(56.0, 38.0, 0))
+        repeat(2) { assertEquals(60, p.sample(38.0, 41.0, 0)) }
+        assertEquals(40, p.sample(38.0, 41.0, 0))
+        repeat(10) { assertEquals(40, p.sample(55.0, 38.0, 0)) }
+    }
+
+    @Test fun missingWindowBreaksMissedStreak() {
+        val p = SmartPacing(40)
+        repeat(3) { p.sample(38.0, 40.0, 0) }
+        repeat(2) { p.sample(25.0, 40.0, 0) }
+        p.sample(null, 40.0, 0)
+        repeat(2) { assertEquals(40, p.sample(25.0, 40.0, 0)) }
+        assertEquals(30, p.sample(25.0, 40.0, 0))
+    }
+
+    @Test fun thermalWarningLowersTargetWithoutRaisingAgain() {
+        val p = SmartPacing(60)
+        assertEquals(30, p.sample(null, 43.0, 0))
+        repeat(10) { assertEquals(30, p.sample(55.0, 39.0, 0)) }
+        assertEquals(30, SmartPacing(60).sample(null, null, 3))
+    }
+
+    @Test fun manualAndSteamKeepTheirLimit() {
+        assertEquals(45, SmartPacing.sessionLimit(45, 30, true))
+        assertEquals(0, SmartPacing.sessionLimit(0, 30, false))
+        assertEquals(30, SmartPacing.sessionLimit(0, 30, true))
+        assertEquals(0, SmartPacing.sessionLimit(0, 0, true))
+    }
+}

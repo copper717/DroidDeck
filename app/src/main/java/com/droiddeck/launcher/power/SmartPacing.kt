@@ -1,0 +1,53 @@
+package com.droiddeck.launcher.power
+
+/**
+ * Opt-in software pacing. Only the session's own display/limiter is in scope; no sysfs writes.
+ * Ten-second samples are already available from performance telemetry. A target is lowered only
+ * after sustained missed frames (or a thermal warning) and never raised again during the same game.
+ * A restart or an explicit change of the requested target starts a fresh trial.
+ */
+internal class SmartPacing(maxFps: Int) {
+    private val ceiling = supportedTarget(maxFps)
+    var target: Int = 0
+        private set
+    private var warming = 0
+    private var missed = 0
+
+    fun sample(fps: Double?, batteryC: Double?, thermalStatus: Int?): Int {
+        // Android reports SEVERE as 3. A conservative battery trigger is additional, not a replacement.
+        if ((thermalStatus != null && thermalStatus >= 3) || (batteryC != null && batteryC >= 43.0)) {
+            target = minOf(ceiling, 30)
+            missed = 0
+            return target
+        }
+        if (fps == null || !fps.isFinite() || fps < 1.0) {
+            warming = 0
+            missed = 0
+            return target
+        }
+        if (target == 0) {
+            if (++warming >= 3) target = ceiling
+            return target
+        }
+        if (fps < target * 0.85) {
+            if (++missed >= 3) {
+                target = when (target) {
+                    60 -> 40
+                    40 -> 30
+                    else -> target
+                }
+                missed = 0
+            }
+        } else missed = 0
+        return target
+    }
+
+    companion object {
+        val targets = listOf(30, 40, 60)
+        fun supportedTarget(fps: Int): Int = fps.takeIf { it in targets } ?: 60
+
+        /** Existing manual limit wins. Steam retains ownership of its own frame limiter. */
+        fun sessionLimit(manual: Int, smart: Int, noSteam: Boolean): Int =
+            if (manual > 0 || !noSteam) manual else smart
+    }
+}

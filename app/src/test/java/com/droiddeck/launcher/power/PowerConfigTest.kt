@@ -18,6 +18,7 @@ class PowerConfigTest {
     @Test fun aConfigRoundTrips() {
         val config = PowerConfig(
             enabled = true, mode = PowerMode.CUSTOM, bias = Bias.MAX, targetFps = 40, budget = 65,
+            smartEnabled = true, smartMaxFps = 40,
             clusterMax = listOf(3, null, 7), clusterMin = listOf(null, 2), gpuMax = 5, governor = "powersave",
             fan = FanMode.CURVE, fanTargetC = 70, fanShiftC = -3, fanCurve = FanCurve(listOf(40 to 5, 80 to 90)),
         )
@@ -32,6 +33,8 @@ class PowerConfigTest {
     @Test fun nothingIsOnUntilTheUserSaysSo() {
         val fresh = PowerConfig()
         assertFalse(fresh.enabled)
+        assertFalse(fresh.smartEnabled)
+        assertFalse(PowerConfig.decode("{}")!!.smartEnabled)
         assertEquals(FanMode.STOCK, fresh.fan)
         assertNull(PowerConfig.decode("garbage"))
         assertNull(PowerConfig.decode(null))

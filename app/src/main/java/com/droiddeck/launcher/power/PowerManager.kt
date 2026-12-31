@@ -62,6 +62,8 @@ class PowerUiState {
     var asleep: Boolean by mutableStateOf(false)
     var foreignChoice: ForeignChoice? by mutableStateOf(null)
     var floorHeld: Boolean by mutableStateOf(false)
+    var smartGameKnown: Boolean by mutableStateOf(false)
+    var smartTarget: Int by mutableStateOf(0)
 }
 
 /**
@@ -109,6 +111,11 @@ object PowerManager {
     @Volatile private var targetListener: (Int) -> Unit = {}
     @Volatile var activeAutoTargetFps: Int = 0
         private set
+    @Volatile private var smartListener: (Int) -> Unit = {}
+    @Volatile var activeSmartTargetFps: Int = 0
+        private set
+    private var smartPacing: SmartPacing? = null
+    private var smartKey: Pair<String, Int>? = null
     @Volatile private var decision: ForeignChoice? = null
 
     internal var writer: PowerWriter? = null
@@ -163,6 +170,28 @@ object PowerManager {
     /** Leaves a listener set since then alone: a relaunched session sets its own before the old one is destroyed. */
     fun clearTargetListener(listener: (Int) -> Unit) {
         if (targetListener === listener) targetListener = {}
+    }
+
+    fun setSmartListener(listener: (Int) -> Unit) {
+        smartListener = listener
+        if (activeSmartTargetFps > 0) listener(activeSmartTargetFps)
+    }
+
+    fun clearSmartListener(listener: (Int) -> Unit) {
+        if (smartListener === listener) smartListener = {}
+    }
+
+    private fun publishSmartTarget(fps: Int) {
+        if (activeSmartTargetFps == fps) return
+        activeSmartTargetFps = fps
+        ui.smartTarget = fps
+        smartListener(fps)
+    }
+
+    private fun resetSmart() {
+        smartPacing = null
+        smartKey = null
+        publishSmartTarget(0)
     }
 
     /** The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu. */
@@ -254,6 +283,7 @@ object PowerManager {
             buckets.clear()
         }
         post {
+            resetSmart()
             telemetryAt = 0L
             telemetryFrames = null
             floorSettled = false
@@ -282,6 +312,8 @@ object PowerManager {
         }
         runCatching {
             worker.submit {
+                resetSmart()
+                ui.smartGameKnown = false
                 restore(context, endPause = true)
                 ui.active = false
                 decision = PowerStore.foreignChoice(context)
@@ -293,7 +325,10 @@ object PowerManager {
         appContext = context.applicationContext
         if (suspended) needAutoFrames = false
         syncSchedules()
-        if (suspended) post { if (saved?.floorOnly == true) restore(context, endPause = false) }
+        if (suspended) post {
+            resetSmart()
+            if (saved?.floorOnly == true) restore(context, endPause = false)
+        }
         if (suspended && ui.sleep) post { step() }
     }
 
@@ -335,6 +370,21 @@ object PowerManager {
             PowerStore.save(context, game, config, perGame)
             ui.config = config
             ui.perGame = PowerStore.hasGameConfig(context, game)
+        }
+    }
+
+    fun updateSmart(context: Context, config: PowerConfig) {
+        val target = game ?: return
+        post {
+            if (target != game || target != currentGame()) return@post
+            val changed = ui.config.copy(smartEnabled = config.smartEnabled,
+                smartMaxFps = SmartPacing.supportedTarget(config.smartMaxFps))
+            PowerStore.save(context, target, changed, perGame = true)
+            ui.config = changed
+            ui.perGame = true
+            resetSmart()
+            telemetryAt = 0L
+            telemetryFrames = null
         }
     }
 
@@ -436,6 +486,7 @@ object PowerManager {
     private fun reloadConfig() {
         val context = appContext ?: return
         game = currentGame()
+        ui.smartGameKnown = game != null
         ui.config = PowerStore.load(context, game)
         ui.perGame = PowerStore.hasGameConfig(context, game)
     }
@@ -490,6 +541,7 @@ object PowerManager {
         val context = appContext ?: return
         val suspended = SessionState.suspended
         if (suspended) {
+            resetSmart()
             needAutoFrames = false
             syncSchedules()
             if (!ui.sleep) return
@@ -515,6 +567,7 @@ object PowerManager {
         }
         val activeGame = currentGame()
         if (activeGame != game) {
+            resetSmart()
             telemetryAt = 0L
             telemetryFrames = null
             if (saved != null) restore(context, endPause = false)
@@ -538,6 +591,14 @@ object PowerManager {
         }
         val hw = ui.hardware
         val w = writer
+        val smartGame = activeGame?.takeIf { sessionActive && !suspended && gameRunning() && ui.config.smartEnabled &&
+            (w == null || hw?.supported != true) && screenOn(context) }
+        val smartTrialKey = smartGame?.let { it to ui.config.smartMaxFps }
+        if (smartTrialKey != smartKey) {
+            resetSmart()
+            smartKey = smartTrialKey
+            smartPacing = smartTrialKey?.let { SmartPacing(it.second) }
+        }
         val canManage = hw != null && hw.supported && w != null && scene != PowerScene.NONE &&
             !ui.foreignPending && decision != ForeignChoice.READ_ONLY
         val managing = canManage && ui.paused == null
@@ -818,6 +879,7 @@ object PowerManager {
         val batteryC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }?.div(10.0)
         val thermal = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus }.getOrNull()
+        smartPacing?.let { publishSmartTarget(it.sample(fps, batteryC, thermal)) }
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
         val mb = 1024L * 1024L
         val zones = sensors?.readings().orEmpty()
@@ -829,7 +891,7 @@ object PowerManager {
         Log.i(TAG, "performance_sample window_ms=${if (fps != null) elapsed else null} game_fps=$fps " +
             "scene=$scene mode=${if (config.enabled) config.mode else "off"} target_fps=${config.targetFps} " +
             "power_enabled=${ui.config.enabled} game_detected=${game != null} per_game=${ui.perGame} " +
-            "power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
+            "smart_enabled=${ui.config.smartEnabled} smart_target_fps=$activeSmartTargetFps power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
             "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
             "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=${gpuLoad(context)} " +
             "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +

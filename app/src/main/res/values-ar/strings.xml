@@ -5536,4 +5536,10 @@
     <string name="fx_view">الترتيب والعرض</string>
     <string name="perf_cursor_size">حجم مؤشر الفأرة</string>
     <string name="perf_cursor_size_hint">تغيير حجم مؤشر Gamescope في جلسات Steam. يستخدم وضع سطح المكتب إعداد حجم المؤشر في Plasma. يُطبّق على الجلسات الجديدة.</string>
+    <string name="smart_pacing_title">الأداء التلقائي الذكي</string>
+    <string name="smart_pacing_enabled">ضبط الإطارات دون روت</string>
+    <string name="smart_pacing_hint">لهذه اللعبة: يضبط هدف الإطارات وتردد الشاشة المتوافق. الأولوية للحد اليدوي؛ في Steam اضبط الحد وفق الهدف المقترح من داخل Steam. لا يغير تردد المعالج أو الرسوميات.</string>
+    <string name="smart_pacing_no_game">شغّل لعبة قبل تفعيل الميزة.</string>
+    <string name="smart_pacing_target">الحد الأعلى لهدف الإطارات</string>
+    <string name="smart_pacing_current">هدف الإطارات المقترح حالياً</string>
 </resources>

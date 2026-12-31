@@ -61,6 +61,7 @@ internal fun DrawerPowerPage(host: MenuHost, a: DrawerActions, track: (String) -
     if (com.droiddeck.launcher.core.RedmagicPerformance.supported(context)) RedmagicLiveGroup(host, track("redmagic-mode"), a.onRedmagicMode)
     ManageGroup(host, ui, config, writable, a.frameGenTargetGameName, track, save)
     if (hw == null || !hw.supported || ui.access == PowerAccess.NONE) {
+        SmartPacingGroup(host, ui, config, track) { PowerManager.updateSmart(context, it) }
         NoAccessGroups(ui)
         return
     }
@@ -142,6 +143,27 @@ private fun ManageGroup(
             stringResource(R.string.power_intro), fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun SmartPacingGroup(
+    host: MenuHost, ui: PowerUiState, config: PowerConfig, track: (String) -> Modifier, save: (PowerConfig) -> Unit,
+) {
+    SettingsGroup(stringResource(R.string.smart_pacing_title), key = "smart-pacing") {
+        ToggleRow(host, "smart-pacing-enabled", stringResource(R.string.smart_pacing_enabled),
+            stringResource(if (ui.smartGameKnown) R.string.smart_pacing_hint else R.string.smart_pacing_no_game),
+            checked = config.smartEnabled && ui.smartGameKnown, enabled = ui.smartGameKnown,
+            chipModifier = track("smart-pacing-enabled"),
+        ) { save(config.copy(smartEnabled = it)) }
+        if (config.smartEnabled && ui.smartGameKnown) {
+            ChoiceRow(host, "smart-pacing-target", stringResource(R.string.smart_pacing_target), null,
+                listOf(30, 40, 60).map { it to it.toString() }, config.smartMaxFps,
+                chipModifier = track("smart-pacing-target"),
+            ) { save(config.copy(smartMaxFps = it)) }
+            LiveRow(stringResource(R.string.smart_pacing_current),
+                if (ui.smartTarget > 0) ui.smartTarget.toString() else stringResource(R.string.power_status_warming))
+        }
     }
 }
 
