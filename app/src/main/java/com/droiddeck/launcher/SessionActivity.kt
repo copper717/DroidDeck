@@ -2178,6 +2178,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnBlackFrameInsertion: (Boolean) -> Unit = { on ->
         SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
         blackFrameInsertion = on
+        if (com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps > 0) applyOutputPacing()
         CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit(), outputFpsLimit(), outputFrameRateVote(refreshHz()))
     }
     private val menuOnFrameGenPick: (FrameGen.Mode) -> Unit = { mode ->
@@ -4148,10 +4149,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             frameGenFactor, frameGenTarget,
         )
         val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
+        val autoTarget = com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps
+        val efficientPanel = autoTarget > 0 && SessionState.fpsLimit == autoTarget && frameGen?.engine == FrameGen.ENGINE_OFF &&
+            !blackFrameInsertion && glassesScreen == null && !bottomOutputActive
+        val panelContent = if (efficientPanel) autoTarget else content
         if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
             val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
             val targetChanged = !ratesChanged &&
-                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested),
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, panelContent, mirrorRefreshLimit(), requested, efficientPanel),
                     PerfMode.activeRefreshHz(this))
             val reachedTarget = !ratesChanged && !targetChanged && panelHold.updateRunning(PerfMode.activeRefreshHz(this))
             if (ratesChanged || targetChanged || reachedTarget) {
@@ -4161,7 +4166,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         } else if (panelHeld && panelHold.updateRunning(PerfMode.activeRefreshHz(this))) {
             uiHandler.removeCallbacks(panelHeldRetry)
         }
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
+        Log.i(TAG, "perf: " + PerfMode.apply(this, panelContent, mirrorRefreshLimit(), requested, panelHeld, efficientPanel))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
@@ -8950,13 +8955,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val steamControllerListener: () -> Unit = { uiHandler.post { updatePadMotion(); refreshControls() } }
     private val fpsTargetListener: (Int) -> Unit = { fps ->
         runOnUiThread {
+            if (fps != com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps) return@runOnUiThread
             val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
             if (SessionState.fpsLimit != value) {
                 SessionState.fpsLimit = value
                 fpsLimit = value
-                applyOutputPacing()
                 gamescopeFrameLimit.restart()
             }
+            applyOutputPacing()
         }
     }
     private val firstFrameListener = Runnable {

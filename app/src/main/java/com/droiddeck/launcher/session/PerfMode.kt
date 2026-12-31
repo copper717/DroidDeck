@@ -13,7 +13,7 @@ object PerfMode {
     private const val TAG = "PerfMode"
     const val BFI_MIN_REFRESH_HZ = 100f
 
-    fun apply(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0, held: Boolean = false): String {
+    fun apply(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0, held: Boolean = false, preferEfficientPanel: Boolean = false): String {
         val parts = ArrayList<String>(2)
 
         parts += try {
@@ -25,7 +25,7 @@ object PerfMode {
                 "display ${display.mode.refreshRate.toInt()} Hz (set by the system)"
             } else {
                 val cur = display.mode
-                val best = selectMode(display.supportedModes, cur, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)
+                val best = selectMode(display.supportedModes, cur, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh, preferEfficientPanel)
                 if (best != null && needsChange(display.supportedModes, a.window.attributes.preferredDisplayModeId, best, cur.refreshRate)) {
                     a.window.attributes = a.window.attributes.apply { preferredDisplayModeId = best.modeId }
                     "display ${cur.refreshRate.toInt()} → ${best.refreshRate.toInt()} Hz (mode ${best.modeId})"
@@ -108,10 +108,10 @@ object PerfMode {
         display.supportedModes.firstOrNull { wanted != 0 && it.modeId == wanted }?.refreshRate ?: 0f
     } catch (t: Throwable) { Log.w(TAG, "preferred mode", t); 0f }
 
-    fun selectedRefreshHz(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0): Float? = try {
+    fun selectedRefreshHz(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0, preferEfficientPanel: Boolean = false): Float? = try {
         val display = display(a)
         if (display == null || Build.VERSION.SDK_INT < 23) null
-        else selectMode(display.supportedModes, display.mode, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)?.refreshRate
+        else selectMode(display.supportedModes, display.mode, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh, preferEfficientPanel)?.refreshRate
     } catch (t: Throwable) { Log.w(TAG, "selected refresh", t); null }
 
     internal class PanelHold(
@@ -259,13 +259,17 @@ object PerfMode {
         fpsLimit: Int,
         cap: Float,
         requestedRefresh: Int = 0,
+        preferEfficientPanel: Boolean = false,
     ): Display.Mode? {
         val sameSize = modes.filter { sameResolution(it, current) }
         val allowed = allowedModes(modes, current, cap)
         val requested = if (fpsLimit > 0 || requestedRefresh <= 0) null else allowed
             .filter { it.refreshRate >= requestedRefresh - 0.5f }.minByOrNull { it.refreshRate }
+        val compatible = allowed.filter { cadenceFits(it.refreshRate, fpsLimit) }
+        val efficient = if (preferEfficientPanel && fpsLimit > 0) compatible.filter { it.refreshRate >= 59.5f }.minByOrNull { it.refreshRate } else null
         return requested
-            ?: allowed.filter { cadenceFits(it.refreshRate, fpsLimit) }.maxByOrNull { it.refreshRate }
+            ?: efficient
+            ?: compatible.maxByOrNull { it.refreshRate }
             ?: allowed.maxByOrNull { it.refreshRate }
             ?: sameSize.minByOrNull { it.refreshRate }
     }

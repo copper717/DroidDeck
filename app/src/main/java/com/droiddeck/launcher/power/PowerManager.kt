@@ -107,6 +107,8 @@ object PowerManager {
     private var sleepApplied = false
     private var ownershipLost = false
     @Volatile private var targetListener: (Int) -> Unit = {}
+    @Volatile var activeAutoTargetFps: Int = 0
+        private set
     @Volatile private var decision: ForeignChoice? = null
 
     internal var writer: PowerWriter? = null
@@ -149,6 +151,13 @@ object PowerManager {
     /** How an Auto frame target reaches the session's frame limit; 0 hands the saved limit back. */
     fun setTargetListener(listener: (Int) -> Unit) {
         targetListener = listener
+        if (activeAutoTargetFps > 0) listener(activeAutoTargetFps)
+    }
+
+    private fun publishAutoTarget(fps: Int) {
+        if (activeAutoTargetFps == fps) return
+        activeAutoTargetFps = fps
+        targetListener(fps)
     }
 
     /** Leaves a listener set since then alone: a relaunched session sets its own before the old one is destroyed. */
@@ -552,12 +561,15 @@ object PowerManager {
         // Power's own snapshot and the floor's never stand in for each other.
         saved?.let { if (if (canManage) it.floorOnly else !(floor && it.floorOnly)) restore(context, endPause = false) }
         if (!canManage) {
+            publishAutoTarget(0)
             ui.active = false
             if (floor && hw != null && w != null) holdFloor(context, hw, w)
             return
         }
-        if (ui.paused != null) return
-        if (checkForeignOwnership(context, hw, w)) return
+        if (ui.paused != null || checkForeignOwnership(context, hw, w)) {
+            publishAutoTarget(0)
+            return
+        }
         if (saved == null && !begin(context, hw, w)) {
             // Nothing is applied while an earlier restore is still pending or the baseline can't be read.
             ui.active = false
@@ -568,13 +580,14 @@ object PowerManager {
             configKey = key
             governor = null
             fanApplied = Int.MIN_VALUE
-            if (config.mode == PowerMode.AUTO && scene == PowerScene.GAME) targetListener(config.targetFps) else targetListener(0)
         }
         val wanted = when (config.mode) {
             PowerMode.AUTO -> auto(context, hw, config)
             PowerMode.CUSTOM -> custom(hw, config)
         }
         val limitsApplied = applyLimits(hw, w, wanted)
+        if (config.mode != PowerMode.AUTO || scene != PowerScene.GAME || ui.paused != null) publishAutoTarget(0)
+        else if (limitsApplied) publishAutoTarget(config.targetFps)
         if (scene == PowerScene.GAME && config.mode == PowerMode.AUTO) {
             governor?.let { g ->
                 if (!limitsApplied) g.invalidateLearning()
@@ -983,7 +996,7 @@ object PowerManager {
         refused = 0
         configKey = ""
         if (ok) PowerStore.setSnapshot(context, null) else Log.w(TAG, "restore did not fully run; kept for the next start")
-        if (wasActive) targetListener(0)
+        if (wasActive || activeAutoTargetFps != 0) publishAutoTarget(0)
         val read = if (hw != null && hw.supported) HardwareProbe.limits(fs, hw) else null
         ui.current = read
         ui.ceilings = emptyList()
