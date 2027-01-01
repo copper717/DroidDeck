@@ -10,6 +10,7 @@ import android.system.OsConstants
 import android.util.Log
 import com.droiddeck.launcher.core.KernelFile
 import com.droiddeck.launcher.gpu.SocNames
+import com.droiddeck.launcher.power.PowerManager as DeckPowerManager
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import kotlin.math.abs
@@ -31,7 +32,7 @@ object GameThreadHints {
     private const val MIN_PACED_FPS = 59.0
     private const val MIN_MEASURED_FPS = 10.0
 
-    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550")
+    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550", "SM8850")
 
     internal data class Timing(val targetNs: Long, val actualNs: Long)
 
@@ -48,7 +49,7 @@ object GameThreadHints {
             ?: return "game thread hints: no PerformanceHintManager"
         val pm = context.getSystemService(PowerManager::class.java)
         worker?.interrupt()
-        worker = Thread({ run(hm, pm) }, "game-thread-hints").apply { isDaemon = true; start() }
+        worker = Thread({ run(hm, pm, SocNames.normalizedModel(SocNames.model()) == "SM8850") }, "game-thread-hints").apply { isDaemon = true; start() }
         return "game thread hints: watching"
     }
 
@@ -58,13 +59,14 @@ object GameThreadHints {
         worker = null
     }
 
-    private fun run(hm: PerformanceHintManager, pm: PowerManager) {
+    private fun run(hm: PerformanceHintManager, pm: PowerManager, conservative: Boolean) {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
         var targetNs = 0L
         val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
+        var coolSince = 0L
         try {
             while (!Thread.currentThread().isInterrupted) {
                 frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
@@ -76,7 +78,16 @@ object GameThreadHints {
                 val timing = timing(fps, refreshHz, limit)
                 pacedFor = if (paced) pacedFor + 1 else 0
                 val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
-                val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
+                val soc = DeckPowerManager.recentMeasuredSoc()
+                val now = android.os.SystemClock.elapsedRealtime()
+                val safe = !pm.isPowerSaveMode && pm.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE
+                if (!safe || (soc != null && soc >= 88.0) || (conservative && (soc == null || fps < MIN_MEASURED_FPS))) {
+                    coolSince = 0L
+                } else if (coolSince == 0L && (soc == null || soc <= 82.0)) {
+                    coolSince = now
+                }
+                val spare = !safe || (soc != null && soc >= 88.0) ||
+                    (conservative && (soc == null || fps < MIN_MEASURED_FPS || coolSince == 0L || now - coolSince < 20_000L))
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
                     paced -> pick(boosted, busy.filterKeys { it in boosted })
@@ -192,6 +203,8 @@ object GameThreadHints {
             val openProcesses = HashMap<Int, KernelFile>()
             File("/proc").list()?.forEach { entry ->
                 val pid = entry.toIntOrNull() ?: return@forEach
+                // Android hint sessions may only target threads belonging to our UID.
+                if (pid == self || runCatching { Os.stat("/proc/$pid").st_uid }.getOrNull() != Process.myUid()) return@forEach
                 val file = processStats.remove(pid) ?: KernelFile("/proc/$pid/stat")
                 cpuTicks(file)?.let { process[pid] = it; openProcesses[pid] = file }
             }
@@ -261,3 +274,4 @@ object GameThreadHints {
         return total
     }
 }
+

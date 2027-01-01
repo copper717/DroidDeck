@@ -117,6 +117,11 @@ object PowerManager {
     @Volatile var activeSmartTargetFps: Int = 0
         private set
     private var smartPacing: SmartPacing? = null
+    @Volatile private var measuredSoc: Pair<Long, Double>? = null
+
+    internal fun recentMeasuredSoc(): Double? = measuredSoc?.let { (at, c) ->
+        c.takeIf { SystemClock.elapsedRealtime() - at in 0L..20_000L }
+    }
     private var smartKey: Pair<String, Int>? = null
     @Volatile private var decision: ForeignChoice? = null
 
@@ -273,6 +278,7 @@ object PowerManager {
     }
 
     fun onSessionStart(context: Context) {
+        measuredSoc = null
         appContext = context.applicationContext
         steamGame = null
         synchronized(scheduleLock) {
@@ -301,6 +307,7 @@ object PowerManager {
 
     /** Puts everything back before the session goes; waits a few seconds at most for the device service. */
     fun onSessionStop(context: Context) {
+        measuredSoc = null
         steamGame = null
         sessionShown = { true }
         GameSpaceFan.update(context, gameRunning = false, now = true)
@@ -902,9 +909,6 @@ object PowerManager {
         }.getOrNull()
         val memoryStall = if (MemoryStall.readable) MemoryStall.now() else null
         val memoryPressure = memoryInfo?.lowMemory == true || memoryStall == true
-        smartPacing?.let {
-            publishSmartTarget(it.sample(fps, batteryC, thermal, headroom, gpuBusy, memoryPressure))
-        }
         val cpu = cpuTelemetry.sample(File("/proc/stat"), File(context.filesDir, "session/proc-stat"),
             System.currentTimeMillis(), elapsed !in TELEMETRY_MS..(2 * TELEMETRY_MS))
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
@@ -912,6 +916,10 @@ object PowerManager {
         val zones = sensors?.readings().orEmpty()
         val hottest = PowerSensors.hottest(zones)
         val measured = PowerSensors.hottestMeasured(zones)
+        measuredSoc = measured?.let { now to it }
+        smartPacing?.let {
+            publishSmartTarget(it.sample(fps, batteryC, thermal, headroom, gpuBusy, memoryPressure, measured))
+        }
         val tripZones = zones.filter { PowerSensors.hardwareTrip(it) }.joinToString(",") { "${it.zone}:${it.type}:${it.raw}:${it.celsius}" }
         val topZones = zones.filter { it.celsius != null }.sortedByDescending { it.celsius }.take(6)
             .joinToString(",") { "${it.zone}:${it.type}:${it.raw}:${it.celsius}" }
@@ -1166,3 +1174,4 @@ object PowerManager {
     private fun sameCeilings(a: Limits, b: Limits): Boolean =
         a.gpu?.maxLevel == b.gpu?.maxLevel && a.cpu.all { (p, l) -> b.cpu[p]?.maxKhz == l.maxKhz }
 }
+

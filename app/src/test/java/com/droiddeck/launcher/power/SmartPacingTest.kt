@@ -90,4 +90,16 @@ class SmartPacingTest {
         assertEquals(30, SmartPacing.sessionLimit(0, 30, true))
         assertEquals(0, SmartPacing.sessionLimit(0, 0, true))
     }
+    @Test fun `measured SoC stress lowers pacing and blocks recovery until cool`() {
+        val pacing = SmartPacing(60)
+        repeat(3) { pacing.sample(60.0, 35.0, 0, measuredSocC = 75.0) }
+        assertEquals(60, pacing.target)
+        repeat(2) { pacing.sample(60.0, 35.0, 0, measuredSocC = 90.0) }
+        assertEquals(40, pacing.target)
+        repeat(15) { pacing.sample(40.0, 35.0, 0, measuredSocC = 85.0) }
+        assertEquals(40, pacing.target)
+        repeat(12) { pacing.sample(40.0, 35.0, 0, measuredSocC = 80.0) }
+        assertEquals(60, pacing.target)
+    }
 }
+

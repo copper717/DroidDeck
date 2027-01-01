@@ -39,7 +39,8 @@ class GameThreadHintsTest {
         assertTrue(GameThreadHints.supported("SM8550"))
         assertTrue(GameThreadHints.supported("QCS8550"))
         assertFalse(GameThreadHints.supported("SM8650"))
-        assertFalse(GameThreadHints.supported("SM8850"))
+        assertTrue(GameThreadHints.supported("SM8850"))
+        assertTrue(GameThreadHints.supported("QTI SM8850"))
         assertFalse(GameThreadHints.supported(""))
     }
 
@@ -157,3 +158,4 @@ class GameThreadHintsTest {
         assertEquals(0.0, GameThreadHints.measuredFps(100, second, 40, 2 * second), 0.0)
     }
 }
+

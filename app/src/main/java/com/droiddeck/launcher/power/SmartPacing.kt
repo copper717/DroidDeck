@@ -23,6 +23,7 @@ internal class SmartPacing(maxFps: Int) {
         headroom: Double? = null,
         gpuBusyPct: Int? = null,
         memoryPressure: Boolean = false,
+        measuredSocC: Double? = null,
     ): Int {
         // Android reports SEVERE as 3. A conservative battery trigger is additional, not a replacement.
         if ((thermalStatus != null && thermalStatus >= 3) || (batteryC != null && batteryC >= 43.0)) {
@@ -33,7 +34,8 @@ internal class SmartPacing(maxFps: Int) {
             return target
         }
         val forecast = headroom?.takeIf { it.isFinite() && it >= 0.0 }
-        if (forecast != null && forecast >= 0.85) {
+        val soc = measuredSocC?.takeIf { it.isFinite() }
+        if ((forecast != null && forecast >= 0.85) || (soc != null && soc >= 88.0)) {
             recovery = 0
             if (++predictedHot >= 2) {
                 target = when (target) {
@@ -71,7 +73,7 @@ internal class SmartPacing(maxFps: Int) {
             missed = 0
             val cool = batteryC != null && batteryC.isFinite() && batteryC <= 39.0 &&
                 thermalStatus != null && thermalStatus in 0..1 &&
-                (forecast == null || forecast <= 0.65)
+                (forecast == null || forecast <= 0.65) && (soc == null || soc <= 82.0)
             val hasHeadroom = (gpuBusyPct == null || gpuBusyPct < 90) && !memoryPressure
             if (target < ceiling && cool && hasHeadroom && fps >= target * 0.97) {
                 if (++recovery >= 12) {
@@ -92,3 +94,4 @@ internal class SmartPacing(maxFps: Int) {
             if (manual > 0 || !noSteam) manual else smart
     }
 }
+
