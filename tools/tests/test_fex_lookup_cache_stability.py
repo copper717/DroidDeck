@@ -1,3 +1,4 @@
+import os
 import pathlib
 import shutil
 import subprocess
@@ -8,6 +9,11 @@ PATCHES = pathlib.Path(__file__).resolve().parents[1] / "fex/patches"
 
 
 def postimage(name):
+    source = os.environ.get("FEX_PATCHED_SOURCE")
+    if source:
+        core = pathlib.Path(source) / "FEXCore/Source/Interface/Core"
+        names = ("LookupCache.cpp", "LookupCache.h") if name.startswith("0069") else ("DiskCache.cpp", "DiskCache.h")
+        return "\n".join((core / filename).read_text() for filename in names)
     patch = next(PATCHES.glob(name)).read_text()
     return "\n".join(line[1:] for line in patch.splitlines()
                      if line.startswith((" ", "+")) and not line.startswith("+++"))
@@ -33,6 +39,12 @@ class LookupCacheStabilityTest(unittest.TestCase):
             subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
                             str(p), "-o", str(p.with_suffix(""))], check=True)
             subprocess.run([str(p.with_suffix(""))], check=True)
+
+    @unittest.skipUnless(os.environ.get("FEX_PATCHED_SOURCE"), "requires the complete patched FEX source")
+    def test_preserves_previous_lookup_invalidation_fixes(self):
+        source = postimage("0069-*.patch")
+        self.assertIn("bool HasBlockExecutableRange(uint64_t Page", source)
+        self.assertIn("L1Entry.GuestCode = ~Address;", source)
 
     def test_dynamic_l1_debounces_shrink_and_samples_clock(self):
         text = postimage("0069-*.patch")

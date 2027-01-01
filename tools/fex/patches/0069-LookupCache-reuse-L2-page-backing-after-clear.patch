@@ -74,7 +74,7 @@ diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Inte
 diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
 --- a/FEXCore/Source/Interface/Core/LookupCache.h
 +++ b/FEXCore/Source/Interface/Core/LookupCache.h
-@@ -193,127 +193,138 @@
+@@ -200,127 +200,138 @@
  
        if (!DisableL2Cache()) {
          // Try L2
@@ -181,6 +181,11 @@ diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interf
  
    GuestToHostMap* Shared = nullptr;
  
+   bool HasBlockExecutableRange(uint64_t Page) {
+     auto lk = Shared->AcquireReadLock();
+     return Shared->HasBlockExecutableRange(Page, lk);
+   }
+ 
    // Appends a list of Block {Address} to CodePages [Start, Start + Length)
    // Returns true if new pages are marked as containing code
    bool AddBlockExecutableRange(FEXCore::Core::InternalThreadState* Thread, auto& Addresses, uint64_t Start, uint64_t Length) {
@@ -211,12 +216,7 @@ diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interf
      // Do L1
      auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[Address & L1PointerMask];
      if (L1Entry.GuestCode == Address) {
-       L1Entry.GuestCode = 0;
-       // Leave L1Entry.HostCode as is, so that concurrent lookups won't read a null pointer
-       // This is a soft guarantee for cross thread invalidation, as atomics are not used
-       // and it hasn't been thoroughly tested
-     }
-@@ -378,110 +389,111 @@
+@@ -390,110 +401,111 @@
    }
  
    // This needs to be taken before reads or writes to L2, L3, CodePages,

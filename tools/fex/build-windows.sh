@@ -28,6 +28,7 @@ done
 git clone --depth 1 --branch "$version" --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git fex-src
 [[ "$(git -C fex-src rev-parse HEAD)" == "$source_sha" ]]
 bash "$repo/tools/fex/patches/apply.sh" "$work/fex-src" "$version"
+FEX_PATCHED_SOURCE="$work/fex-src" python3 -m unittest discover -s "$repo/tools/tests" -p 'test_fex_lookup_cache_stability.py'
 
 jobs=${FEX_BUILD_JOBS:-2}
 stage="$work/install"
