@@ -7,16 +7,18 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+int benchmark_graphics(FILE *log);
 #else
 #include <pthread.h>
 #include <time.h>
 #endif
 
-#define REVISION 1
+#define REVISION 2
 #define WORKERS 4
 #define WORDS (1u << 20)
 #define STANDARD_STEPS (UINT64_C(1) << 24)
 #define QUICK_STEPS (UINT64_C(1) << 12)
+#define STRESS_PASSES 600
 
 struct work {
     uint32_t *memory;
@@ -48,12 +50,13 @@ static void run_work(struct work *work) {
 
 #ifdef _WIN32
 static HWND progress_window;
+static unsigned progress_total = 6;
 static HANDLE progress_ready, progress_thread;
 
 static LRESULT CALLBACK progress_proc(HWND window, UINT message, WPARAM value, LPARAM data) {
     if (message == WM_APP + 1) {
         char title[96];
-        snprintf(title, sizeof(title), "DroidDeck Benchmark - Phase %u of 6", (unsigned)value);
+        snprintf(title, sizeof(title), "DroidDeck Benchmark - Phase %u of %u", (unsigned)value, progress_total);
         SetWindowTextA(window, title);
         return 0;
     }
@@ -210,6 +213,10 @@ static int phase(FILE *log, const char *name, unsigned count, uint64_t steps, un
     }
     for (unsigned i = 0; i < count; ++i)
         checksum = mix(checksum ^ work[i].result);
+    if (!log) {
+        success = checksum == UINT64_C(0x079b82eda49d6f28);
+        goto cleanup;
+    }
     if (fprintf(log, "{\"event\":\"phase\",\"name\":\"%s\",\"pass\":%u,\"threads\":%u,"
                      "\"steps\":%" PRIu64 ",\"start_unix_ms\":%" PRIu64 ",\"elapsed_ms\":%.3f,\"checksum\":\"%016" PRIx64 "\"}\n",
                 name, pass, count, steps * count, started_at, elapsed * 1000, checksum) < 0 || fflush(log) != 0)
@@ -220,17 +227,29 @@ cleanup:
     return success;
 }
 
+#ifdef _WIN32
+int benchmark_mixed_cpu(void) {
+    for (unsigned i = 0; i < 120; ++i)
+        if (!phase(NULL, "multi", WORKERS, STANDARD_STEPS, i+1))
+            return 0;
+    return 1;
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *output = NULL;
-    int quick = 0, success = 1;
+    int quick = 0, stress = 0, success = 1;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--quick")) quick = 1;
+        else if (!strcmp(argv[i], "--stress")) stress = 1;
         else if (!strcmp(argv[i], "--output") && i + 1 < argc) output = argv[++i];
         else {
             fprintf(stderr, "Benchmark: invalid command line argument %s\n", argv[i]);
             return 2;
         }
     }
+    if (quick && stress) return 2;
+    unsigned passes = stress ? STRESS_PASSES : 3;
     FILE *log = output ? fopen(output, "w") : stdout;
     if (!log) {
         fprintf(stderr, "Benchmark: cannot open output %s: %s\n", output, strerror(errno));
@@ -244,12 +263,13 @@ int main(int argc, char **argv) {
 #endif
     if (fprintf(log, "{\"event\":\"start\",\"revision\":%d,\"profile\":\"%s\",\"architecture\":\"%s\","
                      "\"words_per_worker\":%u,\"steps_per_worker\":%" PRIu64 "}\n",
-                REVISION, quick ? "quick" : "standard", architecture, WORDS, steps) < 0 || fflush(log) != 0)
+                REVISION, quick ? "quick" : stress ? "stress" : "standard", architecture, WORDS, steps) < 0 || fflush(log) != 0)
         success = 0;
 #ifdef _WIN32
+    progress_total = 2 * passes;
     if (!quick) progress_start();
 #endif
-    for (unsigned pass = 1; success && pass <= 3; ++pass) {
+    for (unsigned pass = 1; success && pass <= passes; ++pass) {
 #ifdef _WIN32
         if (!quick) progress(2 * pass - 1);
 #endif
@@ -261,6 +281,7 @@ int main(int argc, char **argv) {
     }
 #ifdef _WIN32
     if (!quick) progress_stop();
+    if (stress && success) success = benchmark_graphics(log);
 #endif
     if (fprintf(log, "{\"event\":\"end\",\"complete\":%s}\n", success ? "true" : "false") < 0 || fflush(log) != 0)
         success = 0;
@@ -272,3 +293,4 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Benchmark: workload or output failed before completion\n");
     return success ? 0 : 1;
 }
+
