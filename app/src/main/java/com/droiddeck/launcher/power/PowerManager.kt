@@ -138,6 +138,7 @@ object PowerManager {
     private var lastLearned: List<Int>? = null
     private var telemetryAt = 0L
     private var telemetryFrames: Long? = null
+    private val cpuTelemetry = CpuTelemetry()
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
@@ -904,6 +905,8 @@ object PowerManager {
         smartPacing?.let {
             publishSmartTarget(it.sample(fps, batteryC, thermal, headroom, gpuBusy, memoryPressure))
         }
+        val cpu = cpuTelemetry.sample(File("/proc/stat"), File(context.filesDir, "session/proc-stat"),
+            System.currentTimeMillis(), elapsed !in TELEMETRY_MS..(2 * TELEMETRY_MS))
         val cpuMhz = ui.hardware?.clusters?.map { RealSysFs.read(PowerNodes.curFreq(it.policy))?.toIntOrNull()?.div(1000) }
         val mb = 1024L * 1024L
         val zones = sensors?.readings().orEmpty()
@@ -918,7 +921,7 @@ object PowerManager {
             "smart_enabled=${ui.config.smartEnabled} smart_target_fps=$activeSmartTargetFps power_access=${ui.access} hw_supported=${ui.hardware?.supported} foreign_pending=${ui.foreignPending} " +
             "foreign_choice=$decision power_paused=${ui.paused} auto_sampling=$needAutoFrames " +
             "auto_status=${if (needAutoFrames) governor?.status else null} gpu_busy_pct=$gpuBusy " +
-            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
+            "gpu_mhz=${readings.gpuClockMhz()} cpu_mhz=$cpuMhz cpu_busy_pct=${cpu?.total} cpu_core_busy_pct=${cpu?.perCore} cpu_sample_source=${cpu?.source} soc_guard_c=$hottest soc_measured_c=$measured hw_trip_zones=$tripZones sensor_count=${zones.count { it.celsius != null }} hot_zones=$topZones " +
             "chip_c=${readings.chipTempC()} battery_c=$batteryC battery_discharge_w=$dischargeWatts android_thermal_status=$thermal thermal_headroom_30s=$headroom " +
             "ram_used_mib=${mem?.usedBytes?.div(mb)} ram_total_mib=${mem?.totalBytes?.div(mb)} " +
             "ram_available_mib=${memoryInfo?.availMem?.div(mb)} android_low_memory=${memoryInfo?.lowMemory} memory_stall=$memoryStall " +
