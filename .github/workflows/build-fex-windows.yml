@@ -8,6 +8,7 @@ on:
       - 'tools/fex/patches/**'
       - 'tools/fex/build-windows.sh'
       - 'tools/fex/pack-windows.py'
+      - 'tools/tests/test_fex_lookup_cache_stability.py'
       - '.github/workflows/build-fex-windows.yml'
   workflow_dispatch:
 
@@ -28,6 +29,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build g++ git curl xz-utils zstd python3 patch
       - name: Validate package format
         run: python3 -m unittest discover -s tools/tests -p 'test_fex_windows_pack.py'
+      - name: Validate FEX cache regressions
+        run: python3 -m unittest discover -s tools/tests -p 'test_fex_lookup_cache_stability.py'
       - name: Build ARM64EC, WOW64 and Unix libraries
         run: bash tools/fex/build-windows.sh "$PWD/fex-windows"
       - uses: actions/upload-artifact@v4

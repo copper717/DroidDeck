@@ -1,0 +1,72 @@
+Subject: [PATCH] DiskCache coalesce memory prune work
+
+Avoid redundant prune jobs during cache pressure, and retain a low-priority pruning worker for read-only databases. The format and verification of cached translations are unchanged.
+
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEXCore/Source/Interface/Core/DiskCache.cpp
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -484,7 +484,7 @@
+     WritingDiskCache = (bool)RWCacheDB;
+     ReadingDiskCache = !ROCacheDBs.empty() || RWCacheDB != nullptr;
+ 
+-    if (IsWritingDiskCache()) {
++    if (IsReadingDiskCache()) {
+       FEXCore::Threads::Flags WriterThreadFlags = {.LowPriority = true, .Internal = true};
+       Writer = fextl::make_unique<WorkQueueThread>(WriterThreadFlags, "FEX:DiskCache");
+     }
+@@ -518,6 +518,7 @@
+     PruneMemoryLRUWorkItem(DiskCache* Self)
+       : Self(Self) {}
+     void Run() override {
++      Self->MemoryLRUPruneQueued.store(false, std::memory_order_relaxed);
+       if (Self->MemoryLRUCurrentSize <= Self->MemoryLRUMaxSize + Self->MemoryLRUEvictThreshold) {
+         return;
+       }
+@@ -555,6 +556,13 @@
+       }
+     }
+   };
++
++  void DiskCache::QueueMemoryLRUPrune() {
++    if (Writer && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold &&
++        !MemoryLRUPruneQueued.exchange(true, std::memory_order_relaxed)) {
++      Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
++    }
++  }
+ 
+   std::optional<CodeHitData> DiskCache::Lookup(Core::InternalThreadState* Thread, std::optional<ExecutableFileSectionInfo> Region,
+                                                uint64_t GuestRIP, std::optional<uint64_t>& GuestCodeKey) {
+@@ -838,8 +846,8 @@
+       }
+     }
+ 
+-    if (StoreInMemory && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
+-      Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
++    if (StoreInMemory) {
++      QueueMemoryLRUPrune();
+     }
+ 
+     HitData.HostCode = {HitData.Blob.data() + BlobOffset, Header.HostSize};
+@@ -1000,9 +1008,7 @@
+     PendingStores.clear();
+     PendingStoresSize = 0;
+ 
+-    if (MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
+-      Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
+-    }
++    QueueMemoryLRUPrune();
+   }
+ 
+   bool DiskCache::Store(Core::InternalThreadState* Thread, std::optional<ExecutableFileSectionInfo> Region, uint64_t GuestRIP,
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.h b/FEXCore/Source/Interface/Core/DiskCache.h
+--- a/FEXCore/Source/Interface/Core/DiskCache.h
++++ b/FEXCore/Source/Interface/Core/DiskCache.h
+@@ -268,6 +268,8 @@
+     void WritePendingStores();
+ 
+     struct PruneMemoryLRUWorkItem;
++    void QueueMemoryLRUPrune();
++    std::atomic<bool> MemoryLRUPruneQueued {};
+     std::atomic<uint64_t> MemoryLRUCurrentSize {};
+     std::mutex MemoryLRULock;
+     fextl::list<MemoryLRUKey> MemoryLRU;
