@@ -77,7 +77,6 @@ object GameThreadHints {
                 val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, refreshHz, limit)
                 val timing = timing(fps, refreshHz, limit)
                 pacedFor = if (paced) pacedFor + 1 else 0
-                val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
                 val soc = DeckPowerManager.recentMeasuredSoc()
                 val now = android.os.SystemClock.elapsedRealtime()
                 val safe = !pm.isPowerSaveMode && pm.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE
@@ -88,6 +87,10 @@ object GameThreadHints {
                 }
                 val spare = !safe || (soc != null && soc >= 88.0) ||
                     (conservative && (soc == null || fps < MIN_MEASURED_FPS || coolSince == 0L || now - coolSince < 20_000L))
+                val busy = if (!spare && scanDue(pacedFor, boosted)) scanner.sample() else {
+                    if (spare) scanner.reset()
+                    emptyMap()
+                }
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
                     paced -> pick(boosted, busy.filterKeys { it in boosted })
@@ -174,13 +177,28 @@ object GameThreadHints {
 
     private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 
-    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> =
-        busy.entries
+    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> {
+        val ranked = busy.entries
             .filter { (tid, share) -> share >= if (tid in boosted) LEAVE else ENTER }
             .sortedWith(compareByDescending<Map.Entry<Int, Double>> { it.key in boosted }.thenByDescending { it.value })
             .take(MAX_THREADS)
-            .map { it.key }
-            .toSet()
+            .toMutableList()
+        if (ranked.size == MAX_THREADS && ranked.all { it.key in boosted }) {
+            val weakest = ranked.minByOrNull { it.value }!!
+            val challenger = busy.entries.filter { it.key !in boosted && it.value >= ENTER }.maxByOrNull { it.value }
+            if (challenger != null && challenger.value - weakest.value >= 0.35) {
+                ranked.remove(weakest)
+                ranked.add(challenger)
+            }
+        }
+        return ranked.map { it.key }.toSet()
+    }
+
+    internal fun threadShare(delta: Long, hz: Double, seconds: Double, previous: Double?): Double? {
+        if (delta < 0 || !hz.isFinite() || hz <= 0 || !seconds.isFinite() || seconds <= 0) return null
+        val share = (delta / hz / seconds).coerceIn(0.0, 1.0)
+        return if (previous == null) share else (share + previous) / 2
+    }
 
     private fun readName(path: String) = try { File(path).readText().trim() } catch (_: Exception) { "?" }
 
@@ -229,7 +247,9 @@ object GameThreadHints {
                     val ticks = cpuTicks(file) ?: return@forEach
                     openThreads[tid] = file
                     thread[tid] = ticks
-                    lastThread[tid]?.let { before -> busy[tid] = ((ticks - before) / hz / seconds + (lastBusy[tid] ?: 0.0)) / 2 }
+                    lastThread[tid]?.let { before ->
+                        threadShare(ticks - before, hz, seconds, lastBusy[tid])?.let { busy[tid] = it }
+                    }
                 }
             }
             threadStats.values.forEach { it.close() }
@@ -240,6 +260,14 @@ object GameThreadHints {
         }
 
         private fun cpuTicks(file: KernelFile): Long? = parseCpuTicks(stat, file.read(stat)).also { if (it == null) file.close() }
+
+        fun reset() {
+            if (lastNs == 0L) return
+            close()
+            processStats.clear(); threadStats.clear()
+            lastProcess.clear(); lastThread.clear(); lastBusy.clear()
+            lastNs = 0L
+        }
 
         override fun close() {
             processStats.values.forEach { it.close() }
@@ -274,4 +302,5 @@ object GameThreadHints {
         return total
     }
 }
+
 
