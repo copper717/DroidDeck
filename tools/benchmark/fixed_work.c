@@ -13,7 +13,7 @@ int benchmark_graphics(FILE *log);
 #include <time.h>
 #endif
 
-#define REVISION 2
+#define REVISION 3
 #define WORKERS 4
 #define WORDS (1u << 20)
 #define STANDARD_STEPS (UINT64_C(1) << 24)
@@ -293,4 +293,5 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Benchmark: workload or output failed before completion\n");
     return success ? 0 : 1;
 }
+
 

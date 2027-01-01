@@ -1,4 +1,4 @@
-# DroidDeck workload revision 2
+# DroidDeck workload revision 3
 
 The fixed x86-64 Windows program is packed into the verified benchmark add-on
 and launched by the existing Proton runner in its dedicated Wine prefix.
@@ -10,7 +10,7 @@ and launched by the existing Proton runner in its dedicated Wine prefix.
   FEX JIT counters. The previous short CPU profile and quick native
   regression profile remain available.
 * Graphics: actual D3D11 and D3D12 hardware-device creation, 1280x720,
-  60 warm-up frames and 1,200 measured frames per scene. Each API runs
+  60 warm-up frames and 1,200 measured frames per pure scene. Each API runs
   2D sprites, 3D rotating instanced cubes with depth testing, and the same
   3D scene with a concurrent deterministic four-worker CPU workload
   (120 batches). The mixed workload records its actual overlap timestamps.
@@ -39,3 +39,6 @@ and launched by the existing Proton runner in its dedicated Wine prefix.
   The work count, rather than elapsed time, is fixed for comparisons.
   The benchmark cannot exercise every game, instruction pattern or API.
   Reuse the same profile, configuration and device conditions for comparisons.
+
+
+Revision 3 preserves CPU work and pure graphics scenes. Each mixed scene uses 24,000 fixed frames; only blocks entirely within the CPU interval contribute to overlap-only FPS and p99. Overall FPS is not a sustained mixed score. Prefix discovery is best effort; zero exact Wine matches means detached-process coverage is unverified. Guest thermal labels may be aliases; use host app.log measured SoC and hardware-trip classification.

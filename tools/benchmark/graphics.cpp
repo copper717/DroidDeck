@@ -12,7 +12,7 @@
 extern "C" int benchmark_mixed_cpu(void);
 
 namespace {
-constexpr unsigned Width = 1280, Height = 720, Frames = 1200, Warmup = 60, Group = 60;
+constexpr unsigned Width = 1280, Height = 720, Frames = 1200, MixedFrames = 24000, Warmup = 60, Group = 60;
 constexpr unsigned Batches = 12;
 template<class T> struct Com {
     T *p = nullptr;
@@ -132,9 +132,9 @@ struct Mixed {
     ~Mixed() { if(thread) { WaitForSingleObject(thread,INFINITE); CloseHandle(thread); } }
 };
 struct Params { unsigned frame,scene,batch,pad; };
-void frame_records(FILE *log, const char *api, unsigned scene, unsigned end, const double *values, uint64_t stamp) {
-    std::fprintf(log,"{\"event\":\"frames\",\"api\":\"%s\",\"scene\":%u,\"first\":%u,\"unix_ms\":%llu,\"frame_ms\":[",
-        api,scene,end-Group+1,static_cast<unsigned long long>(stamp));
+void frame_records(FILE *log, const char *api, unsigned scene, unsigned end, const double *values, uint64_t begin, uint64_t stamp) {
+    std::fprintf(log,"{\"event\":\"frames\",\"api\":\"%s\",\"scene\":%u,\"first\":%u,\"start_unix_ms\":%llu,\"unix_ms\":%llu,\"frame_ms\":[",
+        api,scene,end-Group+1,static_cast<unsigned long long>(begin),static_cast<unsigned long long>(stamp));
     for(unsigned i=0;i<Group;i++) std::fprintf(log,"%s%.4f",i?",":"",values[i]);
     std::fprintf(log,"]}\n"); ensure(std::fflush(log)==0,"flush");
 }
@@ -196,8 +196,9 @@ void dx11(FILE *log,unsigned scene) {
     ctx->VSSetShader(vshader.p,nullptr,0); ctx->PSSetShader(pshader.p,nullptr,0);
     ctx->VSSetConstantBuffers(0,1,&cb.p); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     init_record(log,"dx11",scene,(now()-initial)*1000,shader_ms,adapterdesc);
-    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed;
-    for(unsigned f=0;f<Warmup+Frames;f++) {
+    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed; uint64_t group_started=0;
+    for(unsigned f=0;f<Warmup+(scene==2?MixedFrames:Frames);f++) {
+        if(f>=Warmup && (f-Warmup)%Group==0) group_started=unixms();
         if(scene==2 && f==Warmup) mixed.start();
         win.pump(); double start=now(); const float clear[4]={0.05f,0.07f,0.12f,1};
         ctx->OMSetRenderTargets(1,&rtv.p,dsv.p); ctx->ClearRenderTargetView(rtv.p,clear);
@@ -220,7 +221,7 @@ void dx11(FILE *log,unsigned scene) {
             if(f+1==Warmup) warmup_record(log,"dx11",scene,first_frame,warmup_total);
         } else {
             unsigned idx=f-Warmup; values[idx%Group]=frame_ms;
-            if((idx+1)%Group==0) frame_records(log,"dx11",scene,idx+1,values,unixms());
+            if((idx+1)%Group==0) frame_records(log,"dx11",scene,idx+1,values,group_started,unixms());
         }
     }
     mixed.finish(log,"dx11",scene);
@@ -303,8 +304,9 @@ void dx12(FILE *log,unsigned scene) {
     check(list->Close(),"CloseInitial"); Com<ID3D12Fence> fence; check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(fence.put())),"CreateFence");
     Event event; D3D12_VIEWPORT vp{0,0,float(Width),float(Height),0,1}; D3D12_RECT rect{0,0,LONG(Width),LONG(Height)};
     init_record(log,"dx12",scene,(now()-initial)*1000,shader_ms,adapterdesc);
-    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed;
-    for(unsigned f=0;f<Warmup+Frames;f++) {
+    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed; uint64_t group_started=0;
+    for(unsigned f=0;f<Warmup+(scene==2?MixedFrames:Frames);f++) {
+        if(f>=Warmup && (f-Warmup)%Group==0) group_started=unixms();
         if(scene==2 && f==Warmup) mixed.start();
         win.pump(); double start=now(); unsigned i=swap->GetCurrentBackBufferIndex();
         check(alloc->Reset(),"ResetAllocator"); check(list->Reset(alloc.p,pipeline.p),"ResetList");
@@ -334,7 +336,7 @@ void dx12(FILE *log,unsigned scene) {
             if(f+1==Warmup) warmup_record(log,"dx12",scene,first_frame,warmup_total);
         } else {
             unsigned idx=f-Warmup; values[idx%Group]=frame_ms;
-            if((idx+1)%Group==0) frame_records(log,"dx12",scene,idx+1,values,unixms());
+            if((idx+1)%Group==0) frame_records(log,"dx12",scene,idx+1,values,group_started,unixms());
         }
     }
     mixed.finish(log,"dx12",scene);
@@ -356,3 +358,4 @@ extern "C" int benchmark_graphics(FILE *log) {
     }
     return ok?1:0;
 }
+

@@ -17,10 +17,11 @@ def graphics_rows():
             rows.append(dict(common, event="graphics_start"))
             rows.append(dict(common, event="graphics_init", elapsed_ms=10, shader_compile_ms=5, adapter_vendor=1, adapter_device=2, software_adapter=False))
             rows.append(dict(common,event="graphics_warmup",first_frame_ms=10,elapsed_ms=600))
-            for first in range(1, RUNNER["FRAMES"]+1, RUNNER["FRAME_GROUP"]):
-                rows.append(dict(common, event="frames", first=first, frame_ms=[16.0]*RUNNER["FRAME_GROUP"]))
+            count = RUNNER["MIXED_FRAMES"] if scene == 2 else RUNNER["FRAMES"]
+            for first in range(1, count+1, RUNNER["FRAME_GROUP"]):
+                rows.append(dict(common, event="frames", first=first, start_unix_ms=first * 16, unix_ms=(first+59)*16, frame_ms=[16.0]*RUNNER["FRAME_GROUP"]))
             if scene == 2:
-                rows.append(dict(common, event="mixed_cpu", steps=8053063680, threads=4, start_unix_ms=1, end_unix_ms=2, complete=True))
+                rows.append(dict(common, event="mixed_cpu", steps=8053063680, threads=4, start_unix_ms=1, end_unix_ms=200000, complete=True))
             rows.append(dict(common, event="graphics_end"))
     return rows
 
@@ -39,7 +40,7 @@ class BenchmarkRunnerTest(unittest.TestCase):
             self.assertEqual(RUNNER["ticks"](path), {0: (100, 70), 1: (10, 8)})
 
     def test_requires_all_phases_correct_and_complete(self):
-        rows = [{"event": "start", "revision": 2, "profile": "stress", "architecture": "x86_64",
+        rows = [{"event": "start", "revision": 3, "profile": "stress", "architecture": "x86_64",
                  "words_per_worker": 1048576, "steps_per_worker": 16777216}]
         for p in range(1, RUNNER["STRESS_PASSES"] + 1):
             for name, n in (("single", 1), ("multi", 4)):
@@ -74,6 +75,24 @@ class BenchmarkRunnerTest(unittest.TestCase):
         self.assertLess(result["low_0_1pct_fps"], result["fps"])
         rows[3]["first"] = 2
         self.assertFalse(RUNNER["graphics_summary"](rows)[0]["complete"])
+
+    def test_overlap_reports_only_fully_concurrent_frames(self):
+        results = RUNNER["graphics_summary"](graphics_rows())
+        mixed = results[2]
+        self.assertGreater(mixed["overlap_frames"], 0)
+        self.assertLess(mixed["overlap_frames"], RUNNER["MIXED_FRAMES"])
+        self.assertEqual(mixed["overlap_fps"], 62.5)
+        self.assertLess(mixed["graphics_overlap_pct"], 60)
+
+    def test_prefix_discovery_matches_exact_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            prefix = root / "compat"
+            for pid, env in ((1, "WINEPREFIX=" + str(prefix / "pfx")), (2, "WINEPREFIX=" + str(prefix / "pfx-other")), (3, "STEAM_COMPAT_DATA_PATH=" + str(prefix))):
+                proc = root / str(pid)
+                proc.mkdir()
+                (proc / "environ").write_bytes(env.encode() + b"\0")
+            self.assertEqual(set(RUNNER["prefix_processes"](prefix, root)), {1, 3})
 
     def test_temperature_units_and_sensor_names(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +149,7 @@ class BenchmarkRunnerTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             logs = root / "logs"
             logs.mkdir()
-            rows = [{"event": "start", "revision": 2, "profile": "stress", "architecture": "x86_64",
+            rows = [{"event": "start", "revision": 3, "profile": "stress", "architecture": "x86_64",
                      "words_per_worker": 1048576, "steps_per_worker": 16777216}]
             for p in range(1, RUNNER["STRESS_PASSES"] + 1):
                 for name, n in (("single", 1), ("multi", 4)):
@@ -186,4 +205,5 @@ class BenchmarkRunnerTest(unittest.TestCase):
             source.write_bytes(bytes(RUNNER["MAX_RESULT_BYTES"] + 1))
             self.assertIn("1 MiB", RUNNER["export_result"](source, dest))
             self.assertFalse(dest.exists())
+
 
