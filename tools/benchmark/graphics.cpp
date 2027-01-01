@@ -132,11 +132,14 @@ struct Mixed {
     ~Mixed() { if(thread) { WaitForSingleObject(thread,INFINITE); CloseHandle(thread); } }
 };
 struct Params { unsigned frame,scene,batch,pad; };
-void frame_records(FILE *log, const char *api, unsigned scene, unsigned end, const double *values, uint64_t begin, uint64_t stamp) {
+bool detail_timing = false;
+void frame_records(FILE *log, const char *api, unsigned scene, unsigned end, const double *values, uint64_t begin, uint64_t stamp, double submit, double wait, double present) {
     std::fprintf(log,"{\"event\":\"frames\",\"api\":\"%s\",\"scene\":%u,\"first\":%u,\"start_unix_ms\":%llu,\"unix_ms\":%llu,\"frame_ms\":[",
         api,scene,end-Group+1,static_cast<unsigned long long>(begin),static_cast<unsigned long long>(stamp));
     for(unsigned i=0;i<Group;i++) std::fprintf(log,"%s%.4f",i?",":"",values[i]);
-    std::fprintf(log,"]}\n"); ensure(std::fflush(log)==0,"flush");
+    std::fprintf(log,"]");
+    if(detail_timing) std::fprintf(log,",\"submit_ms_total\":%.4f,\"completion_wait_ms_total\":%.4f,\"present_ms_total\":%.4f",submit,wait,present);
+    std::fprintf(log,"}\n"); ensure(std::fflush(log)==0,"flush");
 }
 void warmup_record(FILE *log,const char *api,unsigned scene,double first,double total) {
     std::fprintf(log,"{\"event\":\"graphics_warmup\",\"api\":\"%s\",\"scene\":%u,\"first_frame_ms\":%.4f,\"elapsed_ms\":%.4f}\n",api,scene,first,total);
@@ -196,7 +199,7 @@ void dx11(FILE *log,unsigned scene) {
     ctx->VSSetShader(vshader.p,nullptr,0); ctx->PSSetShader(pshader.p,nullptr,0);
     ctx->VSSetConstantBuffers(0,1,&cb.p); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     init_record(log,"dx11",scene,(now()-initial)*1000,shader_ms,adapterdesc);
-    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed; uint64_t group_started=0;
+    double values[Group]{}; double first_frame=0, warmup_total=0, submit_total=0, wait_total=0, present_total=0; Mixed mixed; uint64_t group_started=0;
     for(unsigned f=0;f<Warmup+(scene==2?MixedFrames:Frames);f++) {
         if(f>=Warmup && (f-Warmup)%Group==0) group_started=unixms();
         if(scene==2 && f==Warmup) mixed.start();
@@ -208,20 +211,29 @@ void dx11(FILE *log,unsigned scene) {
             ctx->DrawInstanced(scene?36:6,scene?256:1024,0,0);
         }
         ctx->End(q.p); ctx->Flush();
+        double submitted=detail_timing?now():0;
         HRESULT hr;
         while((hr=ctx->GetData(q.p,nullptr,0,0))==S_FALSE) {
             if(now()-start>20) throw Error{"gpu_wait_timeout",E_FAIL};
             Sleep(0);
         }
-        check(hr,"gpu_query"); check(swap->Present(0,0),"Present");
-        double frame_ms=(now()-start)*1000;
+        check(hr,"gpu_query"); double completed=detail_timing?now():0;
+        check(swap->Present(0,0),"Present");
+        double ended=now(), frame_ms=(ended-start)*1000;
+        if(detail_timing && f>=Warmup) {
+            submit_total+=(submitted-start)*1000; wait_total+=(completed-submitted)*1000;
+            present_total+=(ended-completed)*1000;
+        }
         if(f<Warmup) {
             if(f==0) first_frame=frame_ms;
             warmup_total+=frame_ms;
             if(f+1==Warmup) warmup_record(log,"dx11",scene,first_frame,warmup_total);
         } else {
             unsigned idx=f-Warmup; values[idx%Group]=frame_ms;
-            if((idx+1)%Group==0) frame_records(log,"dx11",scene,idx+1,values,group_started,unixms());
+            if((idx+1)%Group==0) {
+                frame_records(log,"dx11",scene,idx+1,values,group_started,unixms(),submit_total,wait_total,present_total);
+                submit_total=wait_total=present_total=0;
+            }
         }
     }
     mixed.finish(log,"dx11",scene);
@@ -304,7 +316,7 @@ void dx12(FILE *log,unsigned scene) {
     check(list->Close(),"CloseInitial"); Com<ID3D12Fence> fence; check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(fence.put())),"CreateFence");
     Event event; D3D12_VIEWPORT vp{0,0,float(Width),float(Height),0,1}; D3D12_RECT rect{0,0,LONG(Width),LONG(Height)};
     init_record(log,"dx12",scene,(now()-initial)*1000,shader_ms,adapterdesc);
-    double values[Group]{}; double first_frame=0, warmup_total=0; Mixed mixed; uint64_t group_started=0;
+    double values[Group]{}; double first_frame=0, warmup_total=0, submit_total=0, wait_total=0, present_total=0; Mixed mixed; uint64_t group_started=0;
     for(unsigned f=0;f<Warmup+(scene==2?MixedFrames:Frames);f++) {
         if(f>=Warmup && (f-Warmup)%Group==0) group_started=unixms();
         if(scene==2 && f==Warmup) mixed.start();
@@ -325,24 +337,34 @@ void dx12(FILE *log,unsigned scene) {
         barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET; barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PRESENT;
         list->ResourceBarrier(1,&barrier); check(list->Close(),"CloseList");
         ID3D12CommandList *lists[]={list.p}; queue->ExecuteCommandLists(1,lists);
-        check(swap->Present(0,0),"Present"); check(queue->Signal(fence.p,f+1),"Signal");
+        double submitted=detail_timing?now():0;
+        check(swap->Present(0,0),"Present"); double presented=detail_timing?now():0;
+        check(queue->Signal(fence.p,f+1),"Signal");
         check(fence->SetEventOnCompletion(f+1,event.h),"FenceEvent");
         ensure(WaitForSingleObject(event.h,20000)==WAIT_OBJECT_0,"gpu_wait_timeout");
         check(dev->GetDeviceRemovedReason(),"device_removed");
-        double frame_ms=(now()-start)*1000;
+        double ended=now(), frame_ms=(ended-start)*1000;
+        if(detail_timing && f>=Warmup) {
+            submit_total+=(submitted-start)*1000; present_total+=(presented-submitted)*1000;
+            wait_total+=(ended-presented)*1000;
+        }
         if(f<Warmup) {
             if(f==0) first_frame=frame_ms;
             warmup_total+=frame_ms;
             if(f+1==Warmup) warmup_record(log,"dx12",scene,first_frame,warmup_total);
         } else {
             unsigned idx=f-Warmup; values[idx%Group]=frame_ms;
-            if((idx+1)%Group==0) frame_records(log,"dx12",scene,idx+1,values,group_started,unixms());
+            if((idx+1)%Group==0) {
+                frame_records(log,"dx12",scene,idx+1,values,group_started,unixms(),submit_total,wait_total,present_total);
+                submit_total=wait_total=present_total=0;
+            }
         }
     }
     mixed.finish(log,"dx12",scene);
 }
 }
-extern "C" int benchmark_graphics(FILE *log) {
+extern "C" int benchmark_graphics(FILE *log, int detail) {
+    detail_timing=detail!=0;
     bool ok=true;
     for(unsigned api=0;api<2;api++) for(unsigned scene=0;scene<3;scene++) {
         const char *name=api?"dx12":"dx11";

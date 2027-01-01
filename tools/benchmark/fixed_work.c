@@ -7,7 +7,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
-int benchmark_graphics(FILE *log);
+int benchmark_graphics(FILE *log, int detail);
 #else
 #include <pthread.h>
 #include <time.h>
@@ -236,19 +236,26 @@ int benchmark_mixed_cpu(void) {
 }
 #endif
 
+#include "diagnostics.h"
+
 int main(int argc, char **argv) {
     const char *output = NULL;
-    int quick = 0, stress = 0, success = 1;
+    int quick = 0, stress = 0, diagnostic = 0, detail = 0, success = 1;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--quick")) quick = 1;
         else if (!strcmp(argv[i], "--stress")) stress = 1;
+        else if (!strcmp(argv[i], "--stress-v4")) { stress = 1; detail = 1; }
+        else if (!strcmp(argv[i], "--diagnostics")) diagnostic = 1;
         else if (!strcmp(argv[i], "--output") && i + 1 < argc) output = argv[++i];
         else {
             fprintf(stderr, "Benchmark: invalid command line argument %s\n", argv[i]);
             return 2;
         }
     }
-    if (quick && stress) return 2;
+    if (quick + stress + diagnostic > 1) return 2;
+#ifndef _WIN32
+    (void)detail;
+#endif
     unsigned passes = stress ? STRESS_PASSES : 3;
     FILE *log = output ? fopen(output, "w") : stdout;
     if (!log) {
@@ -258,9 +265,22 @@ int main(int argc, char **argv) {
     uint64_t steps = quick ? QUICK_STEPS : STANDARD_STEPS;
 #if defined(__x86_64__) || defined(_M_X64)
     const char *architecture = "x86_64";
+#elif defined(__aarch64__)
+    const char *architecture = "arm64";
 #else
     const char *architecture = "other";
 #endif
+    if (diagnostic) {
+#ifdef _WIN32
+        progress_start();
+#endif
+        int ok = diagnostics(log, architecture);
+#ifdef _WIN32
+        progress_stop();
+#endif
+        if (output && fclose(log) != 0) ok = 0;
+        return ok ? 0 : 1;
+    }
     if (fprintf(log, "{\"event\":\"start\",\"revision\":%d,\"profile\":\"%s\",\"architecture\":\"%s\","
                      "\"words_per_worker\":%u,\"steps_per_worker\":%" PRIu64 "}\n",
                 REVISION, quick ? "quick" : stress ? "stress" : "standard", architecture, WORDS, steps) < 0 || fflush(log) != 0)
@@ -281,7 +301,7 @@ int main(int argc, char **argv) {
     }
 #ifdef _WIN32
     if (!quick) progress_stop();
-    if (stress && success) success = benchmark_graphics(log);
+    if (stress && success) success = benchmark_graphics(log, detail);
 #endif
     if (fprintf(log, "{\"event\":\"end\",\"complete\":%s}\n", success ? "true" : "false") < 0 || fflush(log) != 0)
         success = 0;

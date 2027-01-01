@@ -113,7 +113,7 @@ def export_result(source, destination):
         with source.open("rb") as handle:
             payload = handle.read(MAX_RESULT_BYTES + 1)
         if len(payload) > MAX_RESULT_BYTES:
-            return "workload output exceeds 1 MiB"
+            return "workload output exceeds %d MiB" % (MAX_RESULT_BYTES // (1024 * 1024))
         destination.write_bytes(payload)
     except OSError as error:
         return "workload output unavailable: " + str(error)
@@ -219,6 +219,13 @@ def graphics_summary(data):
                                "overlap_fps": round(1000 * len(fully_overlapped) / sum(fully_overlapped), 3) if fully_overlapped else None,
                                "overlap_p99_frame_ms": sorted(fully_overlapped)[math.ceil(len(fully_overlapped)*.99)-1] if fully_overlapped else None})
             if frames:
+                timings = ("submit_ms_total", "completion_wait_ms_total", "present_ms_total")
+                timing_rows = [row for row in rows if row.get("event") == "frames"]
+                if timing_rows and all(all(isinstance(row.get(key), (int, float)) and
+                                           math.isfinite(row[key]) and row[key] >= 0
+                                           for key in timings) for row in timing_rows):
+                    result["component_ms_per_frame"] = {key.removesuffix("_total"): sum(row[key] for row in timing_rows) / len(frames)
+                                                        for key in timings}
                 ordered = sorted(frames, reverse=True)
                 def low_fraction(fraction):
                     count = max(1, math.ceil(len(frames) * fraction))
@@ -416,6 +423,222 @@ def read_metrics():
     return result
 
 
+def scheduling_snapshot(threads, proc_root=Path("/proc")):
+    result = []
+    for pid, tid, start_ticks in threads:
+        task = proc_root / str(pid) / "task" / str(tid)
+        info = {"pid": pid, "tid": tid, "start_ticks": start_ticks}
+        try:
+            running, waiting, slices = map(int, (task / "schedstat").read_text().split()[:3])
+            info.update(cpu_runtime_ns=running, runqueue_wait_ns=waiting, timeslices=slices)
+        except (OSError, ValueError):
+            pass
+        try:
+            for line in (task / "status").read_text().splitlines():
+                name, _, value = line.partition(":")
+                if name in ("Cpus_allowed_list", "voluntary_ctxt_switches", "nonvoluntary_ctxt_switches",
+                            "VmRSS", "VmSwap"):
+                    info[name] = value.strip()
+        except OSError:
+            pass
+        if len(info) > 3:
+            result.append(info)
+    return result
+
+
+def extra_metrics():
+    result = {}
+    for name in ("cpu", "memory", "io"):
+        try:
+            result.setdefault("pressure", {})[name] = Path("/proc/pressure/" + name).read_text().strip()
+        except OSError:
+            pass
+    try:
+        wanted = {"pgfault", "pgmajfault", "pswpin", "pswpout", "pgscan_direct", "pgsteal_direct",
+                  "allocstall", "compact_stall", "oom_kill", "nr_dirty", "nr_writeback"}
+        result["vmstat"] = {key: int(value) for key, value in
+                            (line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+                            if key in wanted or key.startswith("allocstall_")}
+    except (OSError, ValueError):
+        pass
+    policies = {}
+    for policy in Path("/sys/devices/system/cpu/cpufreq").glob("policy*"):
+        fields = {}
+        for name in ("related_cpus", "scaling_governor", "scaling_cur_freq", "scaling_min_freq",
+                     "scaling_max_freq", "cpuinfo_max_freq"):
+            try:
+                fields[name] = (policy / name).read_text().strip()
+            except OSError:
+                pass
+        if fields:
+            policies[policy.name] = fields
+    result["cpu_policies"] = policies
+    for supply in Path("/sys/class/power_supply").glob("*"):
+        try:
+            if (supply / "type").read_text().strip().lower() != "battery":
+                continue
+        except OSError:
+            continue
+        battery = {}
+        for name in ("current_now", "voltage_now", "capacity", "charge_counter", "status"):
+            try:
+                battery[name] = (supply / name).read_text().strip()
+            except OSError:
+                pass
+        if battery:
+            result["battery_raw_sysfs"] = battery
+            break
+    return result
+
+
+def diagnostic_rows(path, architecture):
+    rows = load_result(path)
+    if not rows or rows[0] != {"event": "start", "revision": 4, "architecture": architecture}:
+        raise ValueError("wrong probe identity")
+    if rows[-1] != {"event": "end", "complete": True}:
+        raise ValueError("incomplete probes")
+    expected = [("integer_dependency", 0, 8388608), ("floating_lanes", 128, 16777216)]
+    expected += [("pointer_chase", size, 8388625) for size in
+                 (16384, 262144, 2097152, 8388608, 33554432)]
+    expected += [("stream_read_write", 33554432, 67108864), ("atomic_contended_4", 4, 1048576)]
+    probes = rows[1:-1]
+    if len(probes) != 3 * len(expected):
+        raise ValueError("wrong probe count")
+    checksums = ("33120c5862b672e1", "4879607a0d18ae03", "0000000000000737",
+                 "0000000000006c5b", "0000000000073828", "00000000000cc9a1",
+                 "00000000000ddcf2", "0001000028000000", "0000000000100000")
+    for i, row in enumerate(probes):
+        key = (row.get("name"), row.get("bytes"), row.get("operations"))
+        checksum = row.get("checksum")
+        elapsed = row.get("elapsed_ms")
+        if (row.get("event") != "probe" or key != expected[i % len(expected)]
+                or row.get("pass") != i // len(expected) + 1
+                or not isinstance(checksum, str) or len(checksum) != 16
+                or not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed) or elapsed <= 0):
+            raise ValueError("invalid probe")
+        if checksum != checksums[i % len(expected)]:
+            raise ValueError("probe checksum mismatch")
+    return probes
+
+
+def run_diagnostics(env, folder, out):
+    prefix = Path(env.get("HOME", "/root")) / ".local/share/droiddeck-benchmark/compatdata" / PREFIX_ID
+    native = str(Path(PROGRAM).with_name("fixed_work_arm64"))
+    win_output, guest_output = result_paths(prefix)
+    native_out = folder / "benchmark-v4-native.jsonl"
+    windows_out = folder / "benchmark-v4-windows.jsonl"
+    stages = [
+        ("arm64", [native, "--diagnostics", "--output", str(native_out)], native_out, None),
+        ("x86_64", [RUNNER, "--prefix", PREFIX_ID, "--compatdata", str(prefix), "--",
+                    PROGRAM, "--diagnostics", "--output", win_output], windows_out, guest_output),
+    ]
+    results = {}
+    for arch, command, destination, source in stages:
+        record(out, {"event": "probe_start", "architecture": arch, "unix_ms": time.time_ns() // 1000000})
+        code = None
+        error = None
+        proc = None
+        try:
+            proc = subprocess.Popen(command, env=dict(env, DD_BENCHMARK="1"))
+            previous = cpu_snapshot(env)
+            deadline = time.monotonic() + 300
+            sample = 0
+            with (folder / ("benchmark-v4-" + arch + "-telemetry.jsonl")).open("w") as telemetry:
+                while True:
+                    try:
+                        code = proc.wait(timeout=1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if source:
+                            checkpoint_result(source, destination)
+                        current = cpu_snapshot(env)
+                        extra = {}
+                        if sample % 5 == 0:
+                            extra = extra_metrics()
+                            matched = prefix_processes(prefix) if source else []
+                            threads = process_threads(proc.pid, matched)
+                            extra["thread_scheduler"] = scheduling_snapshot(threads)
+                        sample += 1
+                        record(telemetry, {"unix_ms": time.time_ns() // 1000000,
+                                           "source": current[0], "core_busy_pct": cpu_percent(previous, current),
+                                           "core_freq_khz": cpu_freq(current[1]), "device_metrics": read_metrics(),
+                                           "temperatures": temperatures(env) if extra else None, "extra": extra})
+                        previous = current
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("diagnostic deadline exceeded")
+        except (OSError, TimeoutError) as exc:
+            error = str(exc)
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            if source:
+                export_error = export_result(source, destination)
+                error = error or export_error
+        try:
+            if error or code != 0:
+                raise ValueError(error or "exit code " + str(code))
+            results[arch] = diagnostic_rows(destination, arch)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            error = str(exc)
+        record(out, {"event": "probe_end", "architecture": arch, "exit_code": code,
+                     "complete": arch in results, "error": error, "unix_ms": time.time_ns() // 1000000})
+    if len(results) != 2:
+        return False
+    pairs = []
+    for native_row, wine_row in zip(results["arm64"], results["x86_64"]):
+        if native_row["checksum"] != wine_row["checksum"]:
+            record(out, {"event": "checksum_mismatch", "name": native_row["name"],
+                         "pass": native_row["pass"], "bytes": native_row["bytes"]})
+            return False
+        pairs.append({"name": native_row["name"], "pass": native_row["pass"], "bytes": native_row["bytes"],
+                      "operations": native_row["operations"], "native_ms": native_row["elapsed_ms"],
+                      "windows_ms": wine_row["elapsed_ms"],
+                      "windows_to_native_ratio": wine_row["elapsed_ms"] / native_row["elapsed_ms"]})
+    record(out, {"event": "comparison", "scope": "native_linux_vs_translated_windows_includes_platform_compiler_effects",
+                 "pairs": pairs})
+    return True
+
+
+def main_v4(env=None):
+    global MAX_RESULT_BYTES
+    env = dict(os.environ if env is None else env)
+    folder = Path(env.get("DD_DEBUG_DIR", ""))
+    if not folder.is_absolute() or not folder.is_dir():
+        return 2
+    with (folder / "benchmark-v4-status.jsonl").open("w", encoding="utf-8") as out:
+        record(out, {"event": "start", "revision": 4, "unix_ms": time.time_ns() // 1000000,
+                     "profile": "fixed_diagnostics_plus_v3_stress",
+                     "unavailable_direct_counters": ["fex_jit_blocks", "hardware_cache_misses", "gpu_pipeline_counters",
+                                                     "scheduler_migration_trace", "display_scanout_timing"]})
+        def interrupt(signum, _frame):
+            raise KeyboardInterrupt(signum)
+        signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        handlers = {sig: signal.signal(sig, interrupt) for sig in signals}
+        try:
+            diagnostic_ok = run_diagnostics(env, folder, out)
+        except KeyboardInterrupt:
+            record(out, {"event": "end", "complete": False, "error": "interrupted"})
+            return 1
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+        previous_cap = MAX_RESULT_BYTES
+        MAX_RESULT_BYTES = 2 * 1024 * 1024
+        try:
+            stress_code = main(dict(env, DD_BENCHMARK_V4="1"))
+        finally:
+            MAX_RESULT_BYTES = previous_cap
+        record(out, {"event": "end", "unix_ms": time.time_ns() // 1000000,
+                     "complete": diagnostic_ok and stress_code == 0,
+                     "diagnostics_complete": diagnostic_ok, "stress_exit_code": stress_code})
+        return 0 if diagnostic_ok and stress_code == 0 else 1
+
+
 def main(env=None):
     env = dict(os.environ if env is None else env)
     folder = Path(env.get("DD_DEBUG_DIR", ""))
@@ -427,7 +650,7 @@ def main(env=None):
     prefix = Path(env.get("HOME", "/root")) / ".local/share/droiddeck-benchmark/compatdata" / PREFIX_ID
     windows_output, guest_output = result_paths(prefix)
     command = [RUNNER, "--prefix", PREFIX_ID, "--compatdata", str(prefix), "--", PROGRAM,
-               "--stress", "--output", windows_output]
+               "--stress-v4" if env.get("DD_BENCHMARK_V4") == "1" else "--stress", "--output", windows_output]
     with status.open("w", encoding="utf-8") as out, (folder / "benchmark-cpu.jsonl").open("w", encoding="utf-8") as cpu:
         record(out, {"event": "start", "unix_ms": time.time_ns() // 1000000, "revision": 3,
                      "output_route": "wine_c_drive", "profile": "stress"})
@@ -467,12 +690,16 @@ def main(env=None):
                     checkpoint_result(guest_output, workload)
                     metrics = read_metrics()
                     if sample % 5 == 0:
+                        if env.get("DD_BENCHMARK_V4") == "1":
+                            metrics["extra"] = extra_metrics()
                         metrics["temperatures"] = temperatures(env)
                         matched = prefix_processes(prefix)
                         threads = process_threads(proc.pid, matched)
                         metrics["process_threads"] = {"scope": "runner_descendants_and_exact_wine_prefix", "prefix_matches": len(matched), "readable_count": len(threads),
                                                       "clock_ticks_per_second": os.sysconf("SC_CLK_TCK"),
                                                       "top": thread_delta(prior_threads, threads)}
+                        if env.get("DD_BENCHMARK_V4") == "1":
+                            metrics["extra"]["thread_scheduler"] = scheduling_snapshot(threads)
                         prior_threads = threads
                     sample += 1
                     record(cpu, {"unix_ms": time.time_ns() // 1000000, "source": current[0],
@@ -502,6 +729,6 @@ def main(env=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main() if "--v3" in sys.argv[1:] else main_v4())
 
 

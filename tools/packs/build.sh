@@ -98,7 +98,8 @@ pack tracking "$work/tracking" hand_landmarker.task hand_landmarker_lite.task po
 pack xbox "$linuxfs/droiddeck-xbox" version xodus-cli xodus-service
 pack comet "$linuxfs/droiddeck-comet" version comet
 bash "$repo/tools/benchmark/build-windows.sh"
-pack benchmark "$linuxfs/droiddeck-benchmark" fixed_work.exe
+bash "$repo/tools/benchmark/build-native.sh"
+pack benchmark "$linuxfs/droiddeck-benchmark" fixed_work.exe fixed_work_arm64
 pack powervr "$repo/app/src/main/assets/hybris" runtime.tzst version.txt
 [ ! -f "$linuxfs/droiddeck-ubisoft/droiddeck-upc.exe" ] || pack ubisoft "$linuxfs/droiddeck-ubisoft" droiddeck-upc.exe
 [ ! -f "$linuxfs/droiddeck-rockstar/Launcher64.exe" ] || pack rockstar "$linuxfs/droiddeck-rockstar" Launcher32.exe Launcher64.exe
@@ -123,3 +124,4 @@ fetch "https://gitlab.com/api/v4/projects/droiddeck%2F${MACHLATOR_REPO#*/}/packa
 tar -xzf "$work/machlator.tar.gz" -C "$work/machlator" --strip-components=1 machlator/machlator machlator/version \
     machlator/lib
 pack machlator "$work/machlator" version machlator
+

@@ -42,3 +42,28 @@ and launched by the existing Proton runner in its dedicated Wine prefix.
 
 
 Revision 3 preserves CPU work and pure graphics scenes. Each mixed scene uses 24,000 fixed frames; only blocks entirely within the CPU interval contribute to overlap-only FPS and p99. Overall FPS is not a sustained mixed score. Prefix discovery is best effort; zero exact Wine matches means detached-process coverage is unverified. Guest thermal labels may be aliases; use host app.log measured SoC and hardware-trip classification.
+
+## Revision 4 diagnostic profile
+
+The default launcher runs 27 fixed probes on native Linux ARM64, repeats
+them through the Windows x86-64 Proton path, then runs all revision 3
+stress phases and six graphics scenes. The diagnostic probes measure
+dependent integer operations, floating lanes, five pointer-chase working
+sets from 16 KiB to 32 MiB, streamed reads/writes, and four-thread atomic
+contention. Checksums and counts are verified against fixed references.
+Ratios include OS, compiler, ABI and translation effects, not isolated
+FEX JIT speed. No fixed duration is imposed; each probe has the same
+work count, a five-minute safety deadline and the stress deadline is
+unchanged. The original runner profile is available with `--v3`.
+V4 stress follows the probes and therefore is not a cold V3 comparison.
+
+V4 adds per-policy CPU clocks/limits, readable PSI and VM counters,
+battery sysfs data, and per-60-frame CPU submission, API completion-wait
+and Present durations. These are process-side wall-clock intervals, not
+GPU hardware timestamps or display scan-out. Direct FEX JIT, cache miss,
+GPU pipeline and scheduler migration counters are explicitly unavailable.
+Device sysfs/proc permissions determine telemetry coverage.
+
+All five new JSONL files are included in the session diagnostic ZIP.
+Windows checkpoints and native line flushes preserve partial data.
+The V4 stress result has a 2 MiB cap; V3 retains its 1 MiB cap.
