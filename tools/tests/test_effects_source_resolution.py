@@ -368,7 +368,8 @@ static VkImage blit_src_images[4], blit_dst_images[4];
 static VkImageLayout blit_layouts[4];
 static int take_wait_fd(int fd) { return fd < 0 ? 0 : fd; }
 static void blit_to_layer(int cmd, VkImage src, VkImageLayout layout, struct vkp_image *dst,
-                          const VkImageBlit *blit, VkFilter filter) {
+                          const VkImageBlit *blit, VkFilter filter, int exact_copy) {
+    assert(!exact_copy);
     assert(blit_count < 4);
     blit_src_images[blit_count] = src; blit_dst_images[blit_count] = dst->image;
     blit_layouts[blit_count] = layout;
