@@ -312,6 +312,34 @@ class LocateTest(FexTestCase):
         self.assertEqual([[str(BIN / "droiddeck-fex-update")]], calls)
         self.assertEqual(FEX["fex_install"]()["bin"], str(tool / "usr/bin/FEX"))
 
+    def test_prepare_checks_an_unchanged_own_build_only_once(self):
+        own = self.own_fex("fex-2610-r7")
+        self.runtime()
+        with mock.patch.dict(os.environ, {"DD_FEX_TAG": "fex-2610-r7"}), \
+                mock.patch.object(G["subprocess"], "run", wraps=G["subprocess"].run) as loader:
+            fex, _ = self.quiet(FEX["prepare"])
+        self.assertEqual(str(own / "bin/FEX"), fex["bin"])
+        self.assertEqual([str(own / "bin/FEX"), str(own / "bin/FEXServer")],
+                         [call.args[0][-1] for call in loader.call_args_list])
+
+    def test_bundled_libraries_stop_walking_when_both_are_found(self):
+        folder = str(self.tmp)
+        visited = []
+
+        def walk(_):
+            visited.append("first")
+            yield folder, ["more"], ["libc.so.6"]
+            visited.append("second")
+            yield folder + "/more", ["unused"], ["libstdc++.so.6"]
+            visited.append("unused")
+            yield folder + "/more/unused", [], ["libc.so.6"]
+
+        with mock.patch.object(G["os"], "walk", walk):
+            found = FEX["bundled_libraries"](folder)
+        self.assertEqual({"libc.so.6": folder + "/libc.so.6",
+                          "libstdc++.so.6": folder + "/more/libstdc++.so.6"}, found)
+        self.assertEqual(["first", "second"], visited)
+
     def test_droiddeck_s_own_build_comes_before_the_steam_tool(self):
         self.fex_tool(self.steam)
         own = self.own_fex("fex-2610-r7")
