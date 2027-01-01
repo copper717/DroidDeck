@@ -12,6 +12,8 @@ def postimage(name):
     source = os.environ.get("FEX_PATCHED_SOURCE")
     if source:
         core = pathlib.Path(source) / "FEXCore/Source/Interface/Core"
+        if name.startswith("0072"):
+            return (core.parent / "IR/Passes/RegisterAllocationPass.cpp").read_text()
         names = ("LookupCache.cpp", "LookupCache.h") if name.startswith("0069") else ("DiskCache.cpp", "DiskCache.h")
         return "\n".join((core / filename).read_text() for filename in names)
     patch = next(PATCHES.glob(name)).read_text()
@@ -160,5 +162,124 @@ int main() {
     c.MemoryLRUPruneQueued.store(false);
     c.QueueMemoryLRUPrune();
     assert(c.queue.count==2);
+}
+""")
+
+
+    def test_register_spill_source_mask_and_candidate(self):
+        source = postimage("0072-*.patch")
+        mask = function(source, "uint32_t SourceRegisterMask(")
+        start = source.index("Ref Candidate = nullptr;")
+        stop = source.index('LOGMAN_THROW_A_FMT(Candidate != nullptr', start)
+        candidate = source[start:stop]
+        self.run_cpp(r"""
+#include <cassert>
+#include <bit>
+#include <cstdint>
+#include <random>
+#include <vector>
+struct Arg {
+    enum Kind {Immediate, SSA, Inline, Invalid};
+    Kind kind=Invalid;
+    unsigned value=0;
+    bool kill=false;
+    bool IsImmediate() const {return kind==Immediate;}
+    void ClearKill() {kill=false;}
+    struct Id {unsigned Value;};
+    Id ID() const {return {value};}
+};
+struct PhysicalRegister {
+    uint8_t Class=0, Reg=0;
+    PhysicalRegister()=default;
+    PhysicalRegister(unsigned c,unsigned r):Class(c),Reg(r){}
+    explicit PhysicalRegister(Arg a):Class(a.value >> 5),Reg(a.value & 31){}
+    static PhysicalRegister Invalid() {return {};}
+    bool operator==(const PhysicalRegister&) const=default;
+};
+struct IROp_Header {int Op=0;Arg Args[8];};
+namespace IR {int GetRAArgs(int n) {return n;}}
+struct Node {unsigned id; bool remat;};
+using Ref=Node*;
+struct RegisterClassData {uint32_t Available=0,Count=16;Ref RegToSSA[32]{};};
+struct View {
+    Arg::Id GetID(Ref n) {return {n->id};}
+    template<class T> Ref GetOp(Ref n) {return n;}
+};
+#define LOGMAN_THROW_A_FMT(cond,...) assert(cond)
+#define foreach_bit(b,x) for(uint32_t bits=(x),b;bits && ((b)=std::countr_zero(bits),true);bits &= bits-1)
+struct Allocator {
+    RegisterClassData Classes[8];
+    std::vector<PhysicalRegister> SSAToReg=std::vector<PhysicalRegister>(32);
+    std::vector<uint32_t> NextUses=std::vector<uint32_t>(32);
+    Node nodes[32]{};
+    View view,*IR=&view;
+    unsigned classifications=0;
+    bool IsValidArg(Arg a) {++classifications;assert(!a.kill);return a.kind==Arg::SSA;}
+    static uint32_t GetRegBits(PhysicalRegister r) {return 1u<<r.Reg;}
+    static bool Rematerializable(Ref n) {return n->remat;}
+""" + mask + r"""
+    int Select(RegisterClassData* Class,IROp_Header* Exclude) {
+""" + candidate + r"""
+        return Candidate ? int(BestReg) : -1;
+    }
+    bool ReferenceHasSource(IROp_Header* op, PhysicalRegister reg, unsigned& checks) {
+        for(int i=0;i<op->Op;++i) {
+            ++checks;
+            auto a=op->Args[i];
+            if(a.kind==Arg::Immediate && PhysicalRegister(a)==reg) return true;
+            if(a.kind==Arg::SSA && SSAToReg[a.value]==reg) return true;
+        }
+        return false;
+    }
+    int ReferenceSelect(unsigned cls,IROp_Header* op,unsigned& checks) {
+        const auto& c=Classes[cls];
+        unsigned best=UINT32_MAX;int reg=-1;
+        for(unsigned i=0;i<c.Count;++i) {
+            if((c.Available & (1u<<i)) || ReferenceHasSource(op,PhysicalRegister(cls,i),checks)) continue;
+            auto n=c.RegToSSA[i];
+            auto score=NextUses[n->id]+(n->remat ? 0u : 100000u);
+            if(score<best) {best=score;reg=int(i);}
+        }
+        return reg;
+    }
+    void Setup(unsigned cls,unsigned count,uint32_t available) {
+        auto& c=Classes[cls];c.Count=count;c.Available=available;
+        for(unsigned i=0;i<32;++i) {
+            nodes[i]={i,false};c.RegToSSA[i]=&nodes[i];
+            SSAToReg[i]=PhysicalRegister(cls,i);NextUses[i]=i;
+        }
+    }
+};
+int main() {
+    Allocator a;
+    a.Setup(1,16,0);
+    IROp_Header op{};op.Op=4;
+    for(unsigned i=0;i<4;++i) op.Args[i]={Arg::SSA,i,true};
+    unsigned scans=0;
+    assert(a.ReferenceSelect(1,&op,scans)==4 && scans==58);
+    assert(a.Select(&a.Classes[1],&op)==4 && a.classifications==4);
+    std::mt19937 rng(7201);
+    for(unsigned trial=0;trial<25000;++trial) {
+        unsigned cls=1+rng()%7,count=1+rng()%31;
+        auto available=rng() & ((1u<<count)-1);
+        a.Setup(cls,count,available);
+        for(unsigned i=0;i<32;++i) {
+            a.nodes[i].remat=(rng()%4)==0;
+            a.NextUses[i]=rng()%100;
+            if(i>=count) a.SSAToReg[i]=PhysicalRegister((cls+1)%8,i);
+        }
+        op.Op=rng()%9;
+        for(int i=0;i<op.Op;++i) {
+            auto kind=Arg::Kind(rng()%4);
+            unsigned value=kind==Arg::Immediate ? rng()%256 : rng()%32;
+            op.Args[i]={kind,value,true};
+        }
+        unsigned checks=0;
+        uint32_t expected=0;
+        for(unsigned r=0;r<32;++r)
+            if(a.ReferenceHasSource(&op,PhysicalRegister(cls,r),checks)) expected |= 1u<<r;
+        assert(a.SourceRegisterMask(&op,&a.Classes[cls])==expected);
+        assert(a.Select(&a.Classes[cls],&op)==a.ReferenceSelect(cls,&op,checks));
+    }
 }
 """)
