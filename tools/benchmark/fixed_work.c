@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -225,10 +226,16 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--quick")) quick = 1;
         else if (!strcmp(argv[i], "--output") && i + 1 < argc) output = argv[++i];
-        else return 2;
+        else {
+            fprintf(stderr, "Benchmark: invalid command line argument %s\n", argv[i]);
+            return 2;
+        }
     }
     FILE *log = output ? fopen(output, "w") : stdout;
-    if (!log) return 1;
+    if (!log) {
+        fprintf(stderr, "Benchmark: cannot open output %s: %s\n", output, strerror(errno));
+        return 1;
+    }
     uint64_t steps = quick ? QUICK_STEPS : STANDARD_STEPS;
 #if defined(__x86_64__) || defined(_M_X64)
     const char *architecture = "x86_64";
@@ -257,6 +264,11 @@ int main(int argc, char **argv) {
 #endif
     if (fprintf(log, "{\"event\":\"end\",\"complete\":%s}\n", success ? "true" : "false") < 0 || fflush(log) != 0)
         success = 0;
-    if (output && fclose(log) != 0) success = 0;
+    if (output && fclose(log) != 0) {
+        fprintf(stderr, "Benchmark: cannot close output: %s\n", strerror(errno));
+        success = 0;
+    }
+    if (!success)
+        fprintf(stderr, "Benchmark: workload or output failed before completion\n");
     return success ? 0 : 1;
 }

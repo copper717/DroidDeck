@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 PROGRAM = "/usr/local/lib/droiddeck-benchmark/fixed_work.exe"
@@ -79,8 +80,26 @@ def cpu_freq(cores):
     return result
 
 
-def windows_path(path):
-    return "Z:" + str(path).replace("/", "\\")
+def result_paths(prefix):
+    name = "droiddeck-benchmark-" + uuid.uuid4().hex + ".jsonl"
+    return "C:\\" + name, prefix / "pfx/drive_c" / name
+
+
+def export_result(source, destination):
+    try:
+        with source.open("rb") as handle:
+            payload = handle.read(65537)
+        if len(payload) > 65536:
+            return "workload output exceeds 64 KiB"
+        destination.write_bytes(payload)
+    except OSError as error:
+        return "workload output unavailable: " + str(error)
+    finally:
+        try:
+            source.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return None
 
 
 def complete(path):
@@ -112,10 +131,12 @@ def main(env=None):
     workload = folder / "benchmark-workload.jsonl"
     status = folder / "benchmark-status.jsonl"
     prefix = Path(env.get("HOME", "/root")) / ".local/share/droiddeck-benchmark/compatdata" / PREFIX_ID
+    windows_output, guest_output = result_paths(prefix)
     command = [RUNNER, "--prefix", PREFIX_ID, "--compatdata", str(prefix), "--", PROGRAM,
-               "--output", windows_path(workload)]
+               "--output", windows_output]
     with status.open("w", encoding="utf-8") as out, (folder / "benchmark-cpu.jsonl").open("w", encoding="utf-8") as cpu:
-        record(out, {"event": "start", "unix_ms": time.time_ns() // 1000000, "revision": 1})
+        record(out, {"event": "start", "unix_ms": time.time_ns() // 1000000, "revision": 1,
+                     "output_route": "wine_c_drive"})
         try:
             proc = subprocess.Popen(command, env=dict(env, DD_BENCHMARK="1"))
         except OSError as error:
@@ -153,8 +174,15 @@ def main(env=None):
         finally:
             for sig, handler in handlers.items():
                 signal.signal(sig, handler)
-        passed = not timed_out and code == 0 and complete(workload)
-        record(out, {"event": "end", "unix_ms": time.time_ns() // 1000000, "complete": passed, "exit_code": code, "timed_out": timed_out})
+        output_error = export_result(guest_output, workload)
+        if not output_error and not complete(workload):
+            output_error = "workload JSON is incomplete or did not pass checksum validation"
+        passed = not timed_out and code == 0 and output_error is None
+        record(out, {"event": "end", "unix_ms": time.time_ns() // 1000000, "complete": passed,
+                     "exit_code": code, "timed_out": timed_out, "output_error": output_error})
+        if not passed:
+            print("Benchmark failed: exit=%s timeout=%s output=%s" % (code, timed_out, output_error),
+                  file=sys.stderr, flush=True)
         return 0 if passed else 1
 
 

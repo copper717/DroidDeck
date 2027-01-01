@@ -52,3 +52,4 @@ class FixedWorkBenchmarkTest(unittest.TestCase):
         result = subprocess.run([str(self.binary), "--quick", "--output", str(pathlib.Path(self.tmp.name) / "missing" / "log")],
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'cannot open output', result.stderr)

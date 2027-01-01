@@ -3,6 +3,7 @@ import pathlib
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 
 RUNNER = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] /
                            "linuxfs/overlay/usr/local/bin/droiddeck-benchmark"))
@@ -44,5 +45,71 @@ class BenchmarkRunnerTest(unittest.TestCase):
             save(rows)
             self.assertFalse(RUNNER["complete"](path))
 
-    def test_windows_path(self):
-        self.assertEqual(RUNNER["windows_path"](pathlib.Path("/data/log/file.log")), "Z:\\data\\log\\file.log")
+    def test_result_stays_inside_wine_c_drive(self):
+        prefix = pathlib.Path("/root/compatdata/4294967294")
+        win, guest = RUNNER["result_paths"](prefix)
+        self.assertEqual(win, "C:\\" + guest.name)
+        self.assertEqual(guest.parent, prefix / "pfx/drive_c")
+        self.assertNotEqual(guest, RUNNER["result_paths"](prefix)[1])
+
+    def test_runner_exports_partial_result_even_when_proton_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            logs = root / "logs"
+            logs.mkdir()
+            prefix = root / ".local/share/droiddeck-benchmark/compatdata" / RUNNER["PREFIX_ID"]
+            def launch(command, env):
+                self.assertEqual(command[-2], "--output")
+                self.assertTrue(command[-1].startswith("C:\\"))
+                self.assertEqual(env["DD_BENCHMARK"], "1")
+                source = prefix / "pfx/drive_c" / command[-1][3:]
+                source.parent.mkdir(parents=True)
+                source.write_text('{"event":"start"}\n')
+                process = mock.Mock()
+                process.wait.return_value = 1
+                return process
+            with mock.patch.object(RUNNER["main"].__globals__["subprocess"], "Popen", side_effect=launch):
+                code = RUNNER["main"]({"HOME": str(root), "DD_DEBUG_DIR": str(logs)})
+            self.assertEqual(code, 1)
+            self.assertEqual((logs / "benchmark-workload.jsonl").read_text(), '{"event":"start"}\n')
+            status = json.loads((logs / "benchmark-status.jsonl").read_text().splitlines()[-1])
+            self.assertFalse(status["complete"])
+            self.assertEqual(status["exit_code"], 1)
+            self.assertIn("incomplete", status["output_error"])
+            self.assertEqual(list((prefix / "pfx/drive_c").glob("droiddeck-benchmark-*.jsonl")), [])
+
+    def test_runner_accepts_all_six_exported_phases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            logs = root / "logs"
+            logs.mkdir()
+            rows = [{"event": "start", "revision": 1, "profile": "standard", "architecture": "x86_64",
+                     "words_per_worker": 1048576, "steps_per_worker": 16777216}]
+            for p in range(1, 4):
+                for name, n in (("single", 1), ("multi", 4)):
+                    rows.append({"event": "phase", "name": name, "pass": p, "threads": n,
+                                 "steps": n * 16777216, "elapsed_ms": 10, "checksum": RUNNER["CHECKSUMS"][name]})
+            rows.append({"event": "end", "complete": True})
+            def launch(command, env):
+                prefix = pathlib.Path(command[command.index("--compatdata") + 1])
+                source = prefix / "pfx/drive_c" / command[-1][3:]
+                source.parent.mkdir(parents=True)
+                source.write_text("\n".join(map(json.dumps, rows)))
+                process = mock.Mock()
+                process.wait.return_value = 0
+                return process
+            with mock.patch.object(RUNNER["main"].__globals__["subprocess"], "Popen", side_effect=launch):
+                code = RUNNER["main"]({"HOME": str(root), "DD_DEBUG_DIR": str(logs)})
+            self.assertEqual(code, 0)
+            self.assertTrue(RUNNER["complete"](logs / "benchmark-workload.jsonl"))
+            status = json.loads((logs / "benchmark-status.jsonl").read_text().splitlines()[-1])
+            self.assertTrue(status["complete"])
+            self.assertIsNone(status["output_error"])
+
+    def test_missing_and_oversized_output_return_explicit_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, dest = (pathlib.Path(tmp) / name for name in ("source", "dest"))
+            self.assertIn("unavailable", RUNNER["export_result"](source, dest))
+            source.write_bytes(bytes(65537))
+            self.assertIn("64 KiB", RUNNER["export_result"](source, dest))
+            self.assertFalse(dest.exists())
