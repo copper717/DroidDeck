@@ -1,0 +1,38 @@
+name: Build FEX Windows (ARM64EC and WOW64)
+
+on:
+  push:
+    branches:
+      - feature/re-engine-mod-manager-0.9.1
+    paths:
+      - 'tools/fex/patches/**'
+      - 'tools/fex/build-windows.sh'
+      - 'tools/fex/pack-windows.py'
+      - '.github/workflows/build-fex-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-fex-windows:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ git curl xz-utils zstd python3 patch
+      - name: Validate package format
+        run: python3 -m unittest discover -s tools/tests -p 'test_fex_windows_pack.py'
+      - name: Build ARM64EC, WOW64 and Unix libraries
+        run: bash tools/fex/build-windows.sh "$PWD/fex-windows"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fex-windows-linux-proton
+          path: fex-windows/
+          if-no-files-found: error
+          compression-level: 0
