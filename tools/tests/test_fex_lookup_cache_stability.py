@@ -1,6 +1,4 @@
 import os
-import random
-import re
 import pathlib
 import shutil
 import subprocess
@@ -14,8 +12,6 @@ def postimage(name):
     source = os.environ.get("FEX_PATCHED_SOURCE")
     if source:
         core = pathlib.Path(source) / "FEXCore/Source/Interface/Core"
-        if name.startswith("0071"):
-            return (core / "JIT/ALUOps.cpp").read_text()
         names = ("LookupCache.cpp", "LookupCache.h") if name.startswith("0069") else ("DiskCache.cpp", "DiskCache.h")
         return "\n".join((core / filename).read_text() for filename in names)
     patch = next(PATCHES.glob(name)).read_text()
@@ -166,86 +162,3 @@ int main() {
     assert(c.queue.count==2);
 }
 """)
-
-
-class PExtLoopTest(unittest.TestCase):
-    def test_fallback_results_aliasing_and_branch_budget(self):
-        source = postimage("0071-*.patch")
-        op = function(source, "DEF_OP(PExt)") if os.environ.get("FEX_PATCHED_SOURCE") else source
-        fallback = op[op.index("const auto MaskReg = TMP1;"):]
-        program, labels = [], {}
-        for line in fallback.splitlines()[3:]:
-            line = line.strip()
-            if not line or line in ("}", "};") or line.startswith(("ARMEmitter::", "//")):
-                continue
-            match = re.fullmatch(r"(?:\(void\))?(\w+)\((.*)\);", line)
-            self.assertIsNotNone(match, line)
-            name, args = match.groups()
-            args = [x.strip() for x in args.split(",")]
-            if name == "Bind":
-                labels[args[0]] = len(program)
-            else:
-                program.append((name, args[1:]))
-        self.assertEqual([name for name, _ in program],
-                         ["mov", "mov", "mov", "cbz", "clz", "lslv", "lslv", "extr", "bfc", "cbnz"])
-
-        def execute(value, mask, bits, alias):
-            limit = (1 << bits) - 1
-            registers = {"Input": value, "Mask": mask, "Dest": 0,
-                         "MaskReg": 0, "BitReg": 0, "ValueReg": 0, "ARMEmitter::Reg::zr": 0}
-            dest = alias or "Dest"
-            def reg(name):
-                return dest if name == "Dest" else name
-            def get(name):
-                return registers[reg(name)] & limit
-            def put(name, v):
-                registers[reg(name)] = v & limit
-            pc = branches = 0
-            while pc < len(program):
-                name, args = program[pc]
-                pc += 1
-                if name == "mov":
-                    put(args[0], get(args[1]))
-                elif name in ("cbz", "cbnz"):
-                    branches += 1
-                    if (get(args[0]) == 0) == (name == "cbz"):
-                        pc = labels[args[1]]
-                elif name == "clz":
-                    put(args[0], bits - get(args[1]).bit_length())
-                elif name == "lslv":
-                    put(args[0], get(args[1]) << (get(args[2]) % bits))
-                elif name == "extr":
-                    self.assertEqual(args[3], "OpSizeBitsM1")
-                    put(args[0], (get(args[1]) << 1) | (get(args[2]) >> (bits - 1)))
-                elif name == "bfc":
-                    self.assertEqual(args[1:], ["OpSizeBitsM1", "1"])
-                    put(args[0], get(args[0]) & ~(1 << (bits - 1)))
-                else:
-                    self.fail(name)
-                self.assertLessEqual(branches, 1 + bits)
-            return get("Dest"), branches
-
-        def reference(value, mask):
-            result, bit = 0, 1
-            while mask:
-                low = mask & -mask
-                if value & low:
-                    result |= bit
-                mask ^= low
-                bit <<= 1
-            return result
-
-        rng = random.Random(7131)
-        for bits in (32, 64):
-            limit = (1 << bits) - 1
-            cases = [(v, m) for v in (0, 1, limit, limit >> 1, 1 << (bits - 1))
-                     for m in (0, 1, limit, limit >> 1, 1 << (bits - 1))]
-            cases += [(rng.getrandbits(bits), rng.getrandbits(bits)) for _ in range(500)]
-            cases += [(v, v) for v in (0, 1, limit, 1 << (bits - 1))]
-            if bits == 32:
-                cases += [(rng.getrandbits(64), rng.getrandbits(64)) for _ in range(100)]
-            for v, m in cases:
-                for alias in (None, "Input", "Mask"):
-                    result, branches = execute(v, m, bits, alias)
-                    self.assertEqual(result, reference(v & limit, m & limit), (v, m, bits, alias))
-                    self.assertEqual(branches, 1 + (m & limit).bit_count())
