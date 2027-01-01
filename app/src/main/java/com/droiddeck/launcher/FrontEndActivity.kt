@@ -1950,13 +1950,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             SessionPrefs.setBackgroundAppLimit(this, limit); backgroundAppLimit = limit
                             if (limit == com.droiddeck.launcher.core.BackgroundAppLimit.OFF) com.droiddeck.launcher.core.BackgroundAppLimit.restoreAsync(this)
                         },
-                        onStartBenchmark = {
-                            val benchmark = com.droiddeck.launcher.session.BenchmarkSession
-                            if (!runtimeChangesBlocked() && LinuxRuntime.isInstalled(this) &&
-                                com.droiddeck.launcher.session.SessionFiles.bundled(this, benchmark.ASSET)) {
-                                launchProgram(benchmark.PROGRAM)
-                            }
-                        },
+                        onStartBenchmark = { startBenchmark() },
                         onShareBenchmark = {
                             val folder = SessionLogShare.latestBenchmark(this)
                             if (folder == null) android.widget.Toast.makeText(this, R.string.main_no_logs_yet, android.widget.Toast.LENGTH_LONG).show()
@@ -3294,6 +3288,30 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             }
         }, "battlenet-request").start()
         return true
+    }
+
+    private fun startBenchmark() {
+        val benchmark = com.droiddeck.launcher.session.BenchmarkSession
+        if (runtimeChangesBlocked() || !LinuxRuntime.isInstalled(this) || !benchmark.available()) return
+        busy = true
+        Thread({
+            val root = LinuxRuntime.rootDir(this)
+            val ready = runCatching {
+                com.droiddeck.launcher.session.SessionFiles.awaitStoreService(this, "benchmark", root) &&
+                    File(root, benchmark.ASSET).isFile
+            }.getOrDefault(false)
+            ui.post {
+                busy = false
+                if (isFinishing || isDestroyed) return@post
+                if (!ready) {
+                    android.widget.Toast.makeText(this,
+                        getString(R.string.comp_auto_install_failed, getString(R.string.setup_benchmark_title)),
+                        android.widget.Toast.LENGTH_LONG).show()
+                } else if (!runtimeChangesBlocked() && LinuxRuntime.isInstalled(this)) {
+                    launchProgram(benchmark.PROGRAM)
+                }
+            }
+        }, "benchmark-pack").start()
     }
 
     private fun launchProgram(path: String, args: Array<String>? = null) {

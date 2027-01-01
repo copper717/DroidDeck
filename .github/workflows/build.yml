@@ -681,6 +681,12 @@ jobs:
             ~/.cache/droiddeck-build
           key: pack-inputs-v2-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/packs/zstd/release.env', 'tools/powervr/release.json') }}
           restore-keys: pack-inputs-v2-
+      - name: Prepare x86-64 Windows performance benchmark
+        run: |
+          set -euo pipefail
+          command -v x86_64-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64; }
+          python3 -m unittest discover -s tools/tests -p 'test_*benchmark*.py'
+
       - name: Build the add-on packs
         run: |
           python3 tools/powervr/fetch.py
@@ -738,13 +744,6 @@ jobs:
           test -f app/src/main/assets/venus/libvulkan_virtio.so
           rm venus.tzst
 
-      - name: Build x86-64 Windows performance benchmark
-        run: |
-          set -euo pipefail
-          command -v x86_64-w64-mingw32-gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64; }
-          bash tools/benchmark/build-windows.sh
-          python3 -m unittest discover -s tools/tests -p 'test_*benchmark*.py'
-
       - name: Build
         id: build
         env:
@@ -756,7 +755,6 @@ jobs:
           python3 tools/release/runtime_inputs.py record
           ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION" 2>&1 | tee /tmp/build.log
           python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
-          python3 -c 'import zipfile; z=zipfile.ZipFile("app/build/outputs/apk/release/app-release.apk"); assert "assets/linuxfs/usr/local/lib/droiddeck-benchmark/fixed_work.exe" in z.namelist()'
           python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
 
       - name: Check the store engines' library

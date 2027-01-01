@@ -494,7 +494,7 @@ internal fun SetupPanel(
                     PERFORMANCE_TAB -> {
                         a.performancePanel { MemoryGroup(s, a, host, onPairWirelessDebugging) }
                         val available = remember(ctx) {
-                            com.droiddeck.launcher.session.SessionFiles.bundled(ctx, com.droiddeck.launcher.session.BenchmarkSession.ASSET)
+                            com.droiddeck.launcher.session.BenchmarkSession.available()
                         }
                         SettingsGroup(stringResource(R.string.setup_benchmark_title)) {
                             ActionRow(

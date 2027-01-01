@@ -208,6 +208,8 @@ internal class AddonPack(
         /** The in-game upscaler's bridge DLLs (tools/upscale/bridges), staged by UpscaleComponent. */
         val UPSCALE = AddonPack("upscale", BuildConfig.PACK_UPSCALE_SHA256, BuildConfig.PACK_UPSCALE_SIZE,
             listOf("bridges/x86_64-windows/libxess.dll", "bridges/x86_64-windows/nvngx.dll"))
+        val BENCHMARK = AddonPack("benchmark", BuildConfig.PACK_BENCHMARK_SHA256, BuildConfig.PACK_BENCHMARK_SIZE,
+            listOf("fixed_work.exe"), reuseDeviceCopy = false, labBuild = false, sources = emptyList())
         val EPIC = AddonPack("epic", BuildConfig.PACK_EPIC_SHA256, BuildConfig.PACK_EPIC_SIZE, listOf("EpicGamesLauncher.exe"))
         /** The Machlator runtime for macOS arm64 games (tools/packs/machlator), staged by MacGames. */
         val MACHLATOR = AddonPack("machlator", BuildConfig.PACK_MACHLATOR_SHA256, BuildConfig.PACK_MACHLATOR_SIZE,

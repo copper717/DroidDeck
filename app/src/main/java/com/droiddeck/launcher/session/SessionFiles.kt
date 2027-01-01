@@ -92,6 +92,7 @@ object SessionFiles {
         AddonPack.ROCKSTAR to "usr/local/lib/droiddeck-rockstar",
         AddonPack.EPIC to "usr/local/lib/droiddeck-epic",
         AddonPack.DIRT to "usr/local/lib/droiddeck-dirt",
+        AddonPack.BENCHMARK to "usr/local/lib/droiddeck-benchmark",
     )
 
     /** Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting. */
@@ -358,7 +359,6 @@ object SessionFiles {
             "usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json",
         ).map { it to it }
         val optional = (arrayOf(
-            BenchmarkSession.ASSET to BenchmarkSession.ASSET,
             "usr/local/bin/gamescope" to "usr/local/bin/gamescope",
             "usr/local/bin/droiddeck-glprobe" to "usr/local/bin/droiddeck-glprobe",
             "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so" to "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so",
