@@ -2,6 +2,7 @@
 #include "vk_present.h"
 #include "vsync_idle.h"
 #include "vk_loader.h"
+#include "layer_copy_choice.h"
 #include "vk_external_image_sync.h"
 #include "vk_linear_dmabuf.h"
 #include "sc_layer.h"
@@ -3734,7 +3735,7 @@ int vkp_map_draw(const struct vkp_draw *d, int out[8]) {
 }
 
 static void blit_to_layer(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout, struct vkp_image *dst,
-                          const VkImageBlit *blit, VkFilter filter) {
+                          const VkImageBlit *blit, VkFilter filter, int exact_copy) {
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     const VkImageMemoryBarrier acquire = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -3744,7 +3745,15 @@ static void blit_to_layer(VkCommandBuffer cmd, VkImage src, VkImageLayout src_la
         .image = dst->image, .subresourceRange = range, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                             0, 0, NULL, 0, NULL, 1, &acquire);
-    g_vk.CmdBlitImage(cmd, src, src_layout, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, blit, filter);
+    if (exact_copy) {
+        const VkImageCopy copy = {
+            .srcSubresource = blit->srcSubresource, .srcOffset = blit->srcOffsets[0],
+            .dstSubresource = blit->dstSubresource, .dstOffset = blit->dstOffsets[0],
+            .extent = {(uint32_t)blit->srcOffsets[1].x, (uint32_t)blit->srcOffsets[1].y, 1}};
+        g_vk.CmdCopyImage(cmd, src, src_layout, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+        g_vk.CmdBlitImage(cmd, src, src_layout, dst->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, blit, filter);
+    }
     if (dst->staged) {
         const VkImageMemoryBarrier read = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -3863,8 +3872,11 @@ int vkp_blit_images(const struct vkp_blit *blits, int n) {
                             .srcOffsets = {{0, 0, 0}, {bw, bh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .dstOffsets = {{0, 0, 0}, {bw, bh, 1}}};
+        const int exact_copy = dd_layer_copy_allowed(g_vk.CmdCopyImage != NULL, src->fmt == dst->fmt,
+            src->fmt == VK_FORMAT_R8G8B8A8_UNORM || src->fmt == VK_FORMAT_B8G8R8A8_UNORM,
+            src->w, src->h, dst->w, dst->h);
         blit_to_layer(g_cmd, src->image, src_external ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
-                      dst, &blit, VK_FILTER_NEAREST);
+                      dst, &blit, VK_FILTER_NEAREST, exact_copy);
         release_external_client_image(g_cmd, src);
     }
     g_vk.EndCommandBuffer(g_cmd);
@@ -4404,7 +4416,7 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .dstOffsets = {{0, 0, 0}, {linear_dst->w, linear_dst->h, 1}}};
         blit_to_layer(cmd, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, linear_dst, &blit,
-                      (out_w == linear_dst->w && out_h == linear_dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+                      (out_w == linear_dst->w && out_h == linear_dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR, 0);
     }
 
     VkFence fence = vkp_pass_queue();
@@ -4704,7 +4716,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .dstOffsets = {{0, 0, 0}, {dst->w, dst->h, 1}}};
         blit_to_layer(cmd, src, src_layout, dst, &blit,
-                      (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+                      (sw == dst->w && sh == dst->h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR, 0);
     }
     if (from_queue) {
         const int r = send_queued_pass(cmd, gpu_wait);
