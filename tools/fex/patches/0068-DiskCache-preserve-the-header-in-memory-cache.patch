@@ -1,0 +1,97 @@
+Subject: [PATCH] DiskCache: Preserve the header in the in-memory cache
+
+The parsing cursor advances past BlobFixedHeader before populating the LRU.
+Copy from the original blob offset, otherwise a subsequent lookup reads a
+truncated header and the copy reads beyond the source allocation. This can
+turn valid cached translations into misses. The disk format is unchanged.
+
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEXCore/Source/Interface/Core/DiskCache.cpp
+index 46a24df..d847b69 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -768,82 +768,83 @@ namespace DiskCache {
+       return std::nullopt;
+     }
+ 
+     IndexEntry& Entry = *EntryUnderReview;
+ 
+     fextl::vector<uint64_t> GuestPages;
+     for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {
+       uint64_t FirstPage = (Entry.GuestExtents[i] + GuestRIP) & Utils::FEX_PAGE_MASK;
+       uint64_t LastPage = (Entry.GuestExtents[i] + GuestRIP + Entry.GuestExtents[i + 1] - 1) & Utils::FEX_PAGE_MASK;
+       for (uint64_t Page = FirstPage; Page <= LastPage; Page += Utils::FEX_PAGE_SIZE) {
+         if (GuestPages.size() == 0 || Page != GuestPages.back()) {
+           GuestPages.push_back(Page);
+         }
+       }
+     }
+ 
+     // this seems to be a full hit, pull from disk and check the entry is big enough to have everything (except GuestCode)
+     CodeHitData HitData;
+     uint32_t EntrySizeWithoutGuestCode = Entry.Size - Entry.GuestSize;
+     HitData.Blob.resize(GuestPages.size() * sizeof(uint64_t) + EntrySizeWithoutGuestCode);
+     memcpy(HitData.Blob.data(), GuestPages.data(), GuestPages.size() * sizeof(uint64_t));
+-    uint32_t BlobOffset = GuestPages.size() * sizeof(uint64_t);
++    const uint32_t CacheBlobOffset = GuestPages.size() * sizeof(uint64_t);
++    uint32_t BlobOffset = CacheBlobOffset;
+     bool FoundInLRU = false;
+     if (BlobRef && BlobRef->size() >= EntrySizeWithoutGuestCode) {
+       FoundInLRU = true;
+       memcpy(HitData.Blob.data() + BlobOffset, BlobRef->data(), EntrySizeWithoutGuestCode);
+       if (LRUIter) {
+         std::lock_guard Guard(MemoryLRULock);
+         // avoided disk by nabbing from lru, bump to front
+         // LogMan::Msg::IFmt("lru hit! {}", MemoryLRUCurrentSize);
+         MemoryLRU.splice(MemoryLRU.begin(), MemoryLRU, *LRUIter);
+       }
+     } else if (!Entry.DB->ReadCacheBlob(Entry.Offset, {HitData.Blob.data() + BlobOffset, EntrySizeWithoutGuestCode})) {
+       return std::nullopt;
+     }
+ 
+     if (EntrySizeWithoutGuestCode < sizeof(BlobFixedHeader)) {
+       return std::nullopt;
+     }
+     BlobFixedHeader Header;
+     memcpy(&Header, HitData.Blob.data() + BlobOffset, sizeof(Header));
+     BlobOffset += sizeof(Header);
+ 
+     uint32_t SizeNeeded = sizeof(Header) + Header.HostSize + Header.EntryPointCount * (sizeof(uint64_t) + sizeof(uint32_t));
+     SizeNeeded += Header.SmallRelocCount * sizeof(BlobSmallRelocation) + Header.ThunkRelocCount * sizeof(BlobThunkRelocation);
+     if (EntrySizeWithoutGuestCode != SizeNeeded) {
+       return std::nullopt;
+     }
+ 
+     if (Entry.GuestSize != Header.GuestSize || !XXH128_isEqual(Header.GuestHash, Entry.GuestHash)) {
+       return std::nullopt;
+     }
+ 
+     bool StoreInMemory = !FoundInLRU;
+     if (EntrySizeWithoutGuestCode > MemoryLRUMaxSize) {
+       StoreInMemory = false;
+     }
+ 
+     if (StoreInMemory) {
+       auto NewBlobRef = fextl::make_shared<fextl::vector<uint8_t>>(EntrySizeWithoutGuestCode);
+-      memcpy(NewBlobRef->data(), HitData.Blob.data() + BlobOffset, EntrySizeWithoutGuestCode);
++      memcpy(NewBlobRef->data(), HitData.Blob.data() + CacheBlobOffset, EntrySizeWithoutGuestCode);
+       std::lock_guard Guard(IndexLock);
+       auto CurrentIndexEntry = LookupLocked(LookupKey, Header.GuestHash, LastFootprintHashed);
+       if (CurrentIndexEntry && !CurrentIndexEntry->MemoryBlob) {
+         std::lock_guard LRUGuard(MemoryLRULock);
+         MemoryLRU.push_front({LookupKey, Header.GuestHash, LastFootprintHashed, EntrySizeWithoutGuestCode});
+         CurrentIndexEntry->LRUEntry = MemoryLRU.begin();
+         CurrentIndexEntry->MemoryBlob = NewBlobRef;
+         MemoryLRUCurrentSize += EntrySizeWithoutGuestCode;
+       }
+     }
+ 
+     if (StoreInMemory && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
+       Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
+     }
+ 
+     HitData.HostCode = {HitData.Blob.data() + BlobOffset, Header.HostSize};
+     BlobOffset += Header.HostSize;
+     HitData.EntryPointRIPs = {reinterpret_cast<uint64_t*>(HitData.Blob.data() + BlobOffset), Header.EntryPointCount};
+     BlobOffset += Header.EntryPointCount * sizeof(uint64_t);
+     HitData.EntryPointHostOffsets = {reinterpret_cast<const uint32_t*>(HitData.Blob.data() + BlobOffset), Header.EntryPointCount};
+     BlobOffset += Header.EntryPointCount * sizeof(uint32_t);
