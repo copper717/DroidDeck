@@ -493,6 +493,20 @@ internal fun SetupPanel(
                     }
                     PERFORMANCE_TAB -> {
                         a.performancePanel { MemoryGroup(s, a, host, onPairWirelessDebugging) }
+                        val available = remember(ctx) {
+                            com.droiddeck.launcher.session.SessionFiles.bundled(ctx, com.droiddeck.launcher.session.BenchmarkSession.ASSET)
+                        }
+                        SettingsGroup(stringResource(R.string.setup_benchmark_title)) {
+                            ActionRow(
+                                stringResource(R.string.setup_benchmark_cpu),
+                                stringResource(if (available) R.string.setup_benchmark_hint else R.string.setup_benchmark_missing),
+                                stringResource(R.string.setup_benchmark_start), a.onStartBenchmark,
+                                enabled = available && s.installed != null && !s.runtimeActionsBlocked, sideBySide = true,
+                            )
+                            ActionRow(stringResource(R.string.setup_benchmark_log), stringResource(R.string.setup_benchmark_log_hint),
+                                stringResource(R.string.drawer_share_logs), a.onShareBenchmark,
+                                progress = com.droiddeck.launcher.session.SessionLogShare.progress, sideBySide = true)
+                        }
                     }
                     CONTROLLER_TAB -> {
                         val controller = s.controller

@@ -35,6 +35,9 @@ object SessionLogShare {
 
     fun latest(context: Context): File? = sessions(context).lastOrNull()
 
+    fun latestBenchmark(context: Context): File? =
+        sessions(context).lastOrNull { it != SessionPaths.current() && BenchmarkSession.isFolder(it) }
+
     fun sessions(context: Context): List<File> {
         val current = SessionPaths.current()?.takeIf { it.isDirectory && SessionPaths.isSessionFolder(it) }
         return (SessionPaths.sessionFolders(context) + listOfNotNull(current))

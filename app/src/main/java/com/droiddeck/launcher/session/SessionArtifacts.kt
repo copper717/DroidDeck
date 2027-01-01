@@ -1030,7 +1030,8 @@ object SessionArtifacts {
     fun prune(context: Context): Unit = synchronized(packaging) {
         val current = SessionPaths.current()
         val finished = SessionPaths.sessionFolders(context).filter { it != current && File(it, COMPLETE_MARKER).exists() }
-        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS).filter { packagingKey(it) !in packaging }
+        val benchmark = finished.lastOrNull(BenchmarkSession::isFolder)
+        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS).filter { it != benchmark && packagingKey(it) !in packaging }
         deleteFolders(old) { com.droiddeck.launcher.core.FileUtils.delete(it) }
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }

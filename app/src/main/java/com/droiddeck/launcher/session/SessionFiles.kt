@@ -276,6 +276,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-session-bus" to "usr/local/bin/droiddeck-session-bus",
             "usr/local/bin/droiddeck-open" to "usr/local/bin/droiddeck-open",
             "usr/local/bin/droiddeck-proton-run" to "usr/local/bin/droiddeck-proton-run",
+            "usr/local/bin/droiddeck-benchmark" to "usr/local/bin/droiddeck-benchmark",
             "usr/local/bin/droiddeck-trainers" to "usr/local/bin/droiddeck-trainers",
             "usr/local/bin/droiddeck-innoextract" to "usr/local/bin/droiddeck-innoextract",
             "usr/local/lib/droiddeck-inno/innoextract" to "usr/local/lib/droiddeck-inno/innoextract",
@@ -357,6 +358,7 @@ object SessionFiles {
             "usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json",
         ).map { it to it }
         val optional = (arrayOf(
+            BenchmarkSession.ASSET to BenchmarkSession.ASSET,
             "usr/local/bin/gamescope" to "usr/local/bin/gamescope",
             "usr/local/bin/droiddeck-glprobe" to "usr/local/bin/droiddeck-glprobe",
             "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so" to "usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so",

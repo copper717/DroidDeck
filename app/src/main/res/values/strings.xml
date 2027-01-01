@@ -5544,4 +5544,11 @@
     <string name="smart_pacing_no_game">Start a game before enabling this feature.</string>
     <string name="smart_pacing_target">Maximum frame target</string>
     <string name="smart_pacing_current">Current recommended target (FPS)</string>
+    <string name="setup_benchmark_title">Performance Benchmark</string>
+    <string name="setup_benchmark_cpu">Fixed CPU and translation test</string>
+    <string name="setup_benchmark_hint">Runs the same x86-64 workload through Proton three times on one and four threads. Ends automatically and saves its log.</string>
+    <string name="setup_benchmark_missing">This build does not contain the Windows benchmark.</string>
+    <string name="setup_benchmark_start">Start Benchmark</string>
+    <string name="setup_benchmark_log">Benchmark log</string>
+    <string name="setup_benchmark_log_hint">Share the latest finished benchmark, including CPU samples and FEX component information.</string>
 </resources>

@@ -31,6 +31,8 @@ class FixedWorkBenchmarkTest(unittest.TestCase):
         for a, b in zip(first[1:-1], second[1:-1]):
             self.assertGreater(a.pop("elapsed_ms"), 0)
             self.assertGreater(b.pop("elapsed_ms"), 0)
+            self.assertGreater(a.pop("start_unix_ms"), 0)
+            self.assertGreater(b.pop("start_unix_ms"), 0)
             self.assertEqual(a, b)
             self.assertEqual(a["steps"], a["threads"] * 4096)
         self.assertEqual([a["threads"] for a in first[1:-1]], [1, 4] * 3)

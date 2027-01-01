@@ -1,0 +1,162 @@
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PROGRAM = "/usr/local/lib/droiddeck-benchmark/fixed_work.exe"
+RUNNER = "/usr/local/bin/droiddeck-proton-run"
+PREFIX_ID = "4294967294"
+CHECKSUMS = {"single": "63cb730c9d64a0bc", "multi": "079b82eda49d6f28"}
+
+
+def record(output, data):
+    output.write(json.dumps(data, separators=(",", ":")) + "\n")
+    output.flush()
+
+
+def ticks(path):
+    cores = {}
+    try:
+        with open(path, encoding="ascii") as handle:
+            for line in handle:
+                fields = line.split()
+                if not fields or not fields[0].startswith("cpu"):
+                    break
+                cpu = fields[0][3:]
+                if not cpu.isdigit() or len(fields) < 9:
+                    continue
+                v = list(map(int, fields[1:9]))
+                if min(v) < 0:
+                    continue
+                cores[int(cpu)] = (sum(v), v[3] + v[4])
+    except (OSError, ValueError):
+        return {}
+    return cores
+
+
+def cpu_snapshot(env):
+    direct = ticks("/proc/stat")
+    if direct:
+        return "proc", direct
+    launch_dir = env.get("DD_LAUNCH_DIR")
+    if launch_dir:
+        bridge = Path(launch_dir) / "proc-stat"
+        try:
+            if 0 <= time.time() - bridge.stat().st_mtime <= 3:
+                return "idle_bridge", ticks(bridge)
+        except OSError:
+            pass
+    return "unavailable", {}
+
+
+def cpu_percent(before, after):
+    if before[0] != after[0]:
+        return {}
+    result = {}
+    for core, (total, idle) in after[1].items():
+        old = before[1].get(core)
+        if old is None:
+            continue
+        delta, slept = total - old[0], idle - old[1]
+        if delta > 0 and 0 <= slept <= delta:
+            result[str(core)] = round((delta - slept) * 100 / delta, 2)
+    return result
+
+
+def cpu_freq(cores):
+    result = {}
+    for core in cores:
+        try:
+            value = int(Path(f"/sys/devices/system/cpu/cpu{core}/cpufreq/scaling_cur_freq").read_text())
+            if value > 0:
+                result[str(core)] = value
+        except (OSError, ValueError):
+            pass
+    return result
+
+
+def windows_path(path):
+    return "Z:" + str(path).replace("/", "\\")
+
+
+def complete(path):
+    try:
+        if path.stat().st_size > 65536:
+            return False
+        data = [json.loads(line) for line in path.read_text().splitlines()]
+        expected = {"event": "start", "revision": 1, "profile": "standard", "architecture": "x86_64",
+                    "words_per_worker": 1048576, "steps_per_worker": 16777216}
+        if len(data) != 8 or data[0] != expected or data[-1] != {"event": "end", "complete": True}:
+            return False
+        for i, phase in enumerate(data[1:-1]):
+            name, count = ("single", 1) if i % 2 == 0 else ("multi", 4)
+            if (phase.get("event") != "phase" or phase.get("name") != name or phase.get("pass") != i // 2 + 1
+                    or phase.get("threads") != count or phase.get("steps") != count * 16777216
+                    or phase.get("checksum") != CHECKSUMS[name] or not 0 < phase.get("elapsed_ms", 0) < 86400000):
+                return False
+        return True
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def main(env=None):
+    env = dict(os.environ if env is None else env)
+    folder = Path(env.get("DD_DEBUG_DIR", ""))
+    if not folder.is_absolute() or not folder.is_dir():
+        print("Benchmark session log directory unavailable", file=sys.stderr)
+        return 2
+    workload = folder / "benchmark-workload.jsonl"
+    status = folder / "benchmark-status.jsonl"
+    prefix = Path(env.get("HOME", "/root")) / ".local/share/droiddeck-benchmark/compatdata" / PREFIX_ID
+    command = [RUNNER, "--prefix", PREFIX_ID, "--compatdata", str(prefix), "--", PROGRAM,
+               "--output", windows_path(workload)]
+    with status.open("w", encoding="utf-8") as out, (folder / "benchmark-cpu.jsonl").open("w", encoding="utf-8") as cpu:
+        record(out, {"event": "start", "unix_ms": time.time_ns() // 1000000, "revision": 1})
+        try:
+            proc = subprocess.Popen(command, env=dict(env, DD_BENCHMARK="1"))
+        except OSError as error:
+            record(out, {"event": "end", "complete": False, "error": str(error)})
+            return 1
+        previous = cpu_snapshot(env)
+        def forward(signum, _frame):
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
+        signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        handlers = {sig: signal.signal(sig, forward) for sig in signals}
+        deadline = time.monotonic() + 1800
+        timed_out = False
+        try:
+            while True:
+                try:
+                    code = proc.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        proc.terminate()
+                        try:
+                            code = proc.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            code = proc.wait()
+                        break
+                    current = cpu_snapshot(env)
+                    record(cpu, {"unix_ms": time.time_ns() // 1000000, "source": current[0],
+                                 "core_busy_pct": cpu_percent(previous, current), "core_freq_khz": cpu_freq(current[1])})
+                    previous = current
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+        passed = not timed_out and code == 0 and complete(workload)
+        record(out, {"event": "end", "unix_ms": time.time_ns() // 1000000, "complete": passed, "exit_code": code, "timed_out": timed_out})
+        return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

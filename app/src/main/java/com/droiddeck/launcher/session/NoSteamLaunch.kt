@@ -15,7 +15,7 @@ object NoSteamLaunch {
     class Command(val program: String, val args: List<String>, val name: String)
 
     fun running(mode: String, program: String?): Boolean =
-        mode == SessionService.MODE_RUN && program in setOf(PROTON_RUN, EPIC, BATTLENET)
+        mode == SessionService.MODE_RUN && program in setOf(PROTON_RUN, EPIC, BATTLENET, BenchmarkSession.PROGRAM)
 
     fun windowsGames(mode: String, program: String?): Boolean =
         mode == SessionService.MODE_STEAM || mode == SessionService.MODE_DESKTOP || running(mode, program)
