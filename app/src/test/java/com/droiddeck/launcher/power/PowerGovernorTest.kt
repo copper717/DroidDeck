@@ -179,4 +179,15 @@ class PowerGovernorTest {
         repeat(20) { assertEquals(false, g.tick(missing, 60, Bias.EVEN)) }
         assertEquals(AutoStatus.THERMAL, g.status)
     }
+    @Test fun busyResourcesKeepTheirCeilingsEvenAtTarget() {
+        val g = governor()
+        repeat(100) { g.tick(ok(0.9), 60, Bias.EVEN) }
+        assertEquals(listOf(10, 10, 8), g.ceilings.toList())
+    }
+
+    @Test fun busiestCorePreventsMisreadingLowClockAsHeadroom() {
+        assertEquals(0.98, AutoGovernor.cpuPressure(30, 100, 98), 0.001)
+        assertEquals(0.8, AutoGovernor.cpuPressure(80, 100, 20), 0.001)
+        assertEquals(0.5, AutoGovernor.cpuPressure(null, 100, null), 0.001)
+    }
 }

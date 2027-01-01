@@ -144,6 +144,8 @@ object PowerManager {
     private var telemetryAt = 0L
     private var telemetryFrames: Long? = null
     private val cpuTelemetry = CpuTelemetry()
+    private val autoCpuTelemetry = CpuTelemetry()
+    private var autoCpuAt = 0L
     private var bounds: Limits? = null
     private var saved: Saved? = null
     private var applied: Limits? = null
@@ -794,6 +796,7 @@ object PowerManager {
             val learned = PowerStore.learned(context, game, config.targetFps, config.bias)
             val initial = if (learned != null && learned.size == count) learned else bound.copyOf()
             lastLearned = learned?.toList()
+            autoCpuAt = 0L
             AutoGovernor(bound, floor, initial).also { governor = it }
         }
         g.tick(sample(context, hw, g.ceilings, config.targetFps), config.targetFps, config.bias, config.batteryLimitC)
@@ -858,11 +861,18 @@ object PowerManager {
     private fun sample(context: Context, hw: Hardware, ceilings: IntArray, target: Int): AutoSample {
         val window = buckets.toList()
         val late = if (window.isEmpty()) 0.0 else window.count { it < target * 0.9 }.toDouble() / window.size
+        val now = SystemClock.elapsedRealtime()
+        val cpu = autoCpuTelemetry.sample(File("/proc/stat"), File(context.filesDir, "session/proc-stat"),
+            System.currentTimeMillis(), autoCpuAt == 0L || now - autoCpuAt !in 500L..2500L)
+        autoCpuAt = now
         val pressure = DoubleArray(ceilings.size) { i ->
             if (i < hw.clusters.size) {
                 val c = hw.clusters[i]
                 val cur = RealSysFs.read(PowerNodes.curFreq(c.policy))?.toIntOrNull()
-                AutoGovernor.pressure(cur, c.stepsKhz[ceilings[i].coerceIn(0, c.top)])
+                val cores = RealSysFs.read("${PowerNodes.CPUFREQ}/policy${c.policy}/related_cpus")
+                    ?.trim()?.split(Regex("\\s+"))?.mapNotNull { it.toIntOrNull() }.orEmpty()
+                val busiest = cores.mapNotNull { cpu?.perCore?.get(it) }.maxOrNull()
+                AutoGovernor.cpuPressure(cur, c.stepsKhz[ceilings[i].coerceIn(0, c.top)], busiest)
             } else gpuLoad(context)?.div(100.0) ?: 0.5
         }
         val fps = if (window.isEmpty()) 0.0 else window.average()
@@ -1174,4 +1184,5 @@ object PowerManager {
     private fun sameCeilings(a: Limits, b: Limits): Boolean =
         a.gpu?.maxLevel == b.gpu?.maxLevel && a.cpu.all { (p, l) -> b.cpu[p]?.maxKhz == l.maxKhz }
 }
+
 

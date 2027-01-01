@@ -97,7 +97,7 @@ class AutoGovernor(
             steady = 0
             return false
         }
-        if (settle > 0) settle--
+        if (settle > 0 && --settle == 0) lastCut = -1
 
         val behind = sample.fps < targetFps * (1 - FPS_TOLERANCE) || sample.lateFraction > bias.lateTolerance
         return if (behind) onBehind(sample, bias) else onSteady(sample, bias)
@@ -134,8 +134,9 @@ class AutoGovernor(
         steady++
         if (status == AutoStatus.UNREACHABLE || status == AutoStatus.WARMING_UP || status == AutoStatus.RAISING) status = AutoStatus.HOLDING
         if (steady < bias.holdSeconds || settle > 0) return false
-        val pick = ceilings.indices.filter { ceilings[it] > maxOf(floors[it], learnedFloor[it]) }
-            .minByOrNull { sample.pressure.getOrElse(it) { 0.0 } } ?: return false
+        val pick = ceilings.indices.filter { ceilings[it] > maxOf(floors[it], learnedFloor[it]) &&
+            sample.pressure.getOrElse(it) { 1.0 } < BUSY_PRESSURE }
+            .minByOrNull { sample.pressure[it] } ?: return false
         val roomy = sample.pressure.getOrElse(pick) { 0.0 } < ROOMY_PRESSURE
         lastCutFrom = ceilings[pick]
         ceilings[pick] = (ceilings[pick] - if (roomy) 2 else 1).coerceAtLeast(maxOf(floors[pick], learnedFloor[pick]))
@@ -162,8 +163,12 @@ class AutoGovernor(
         const val FPS_TOLERANCE = 0.05
         const val UNREACHABLE_S = 10
         const val ROOMY_PRESSURE = 0.4
+        private const val BUSY_PRESSURE = 0.85
         const val MIN_FPS = 1.0
         const val LEARNING_STEADY_S = 15
+
+        fun cpuPressure(current: Int?, ceiling: Int, busiestCore: Int?): Double =
+            maxOf(pressure(current, ceiling), (busiestCore ?: 0).coerceIn(0, 100) / 100.0)
 
         fun pressure(current: Int?, ceiling: Int): Double =
             if (current == null || current <= 0 || ceiling <= 0) 0.5
