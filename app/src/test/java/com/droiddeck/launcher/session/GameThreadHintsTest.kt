@@ -168,6 +168,33 @@ class GameThreadHintsTest {
         assertEquals(setOf(1, 3), GameThreadHints.pick(setOf(1, 2), mapOf(1 to 0.8, 2 to 0.25, 3 to 0.95)))
         assertEquals(setOf(1, 2), GameThreadHints.pick(setOf(1, 2), mapOf(1 to 0.8, 2 to 0.65, 3 to 0.9)))
     }
+    @Test fun `changing busy threads retains an eligible hint session`() {
+        val calls = mutableListOf<String>()
+        val result = GameThreadHints.updateSession("old", setOf(5, 9),
+            reuse = { session, tids -> calls.add("reuse:$session:${tids.joinToString()}"); true },
+            close = { calls.add("close:$it") },
+            create = { calls.add("create"); "new" })
+        assertEquals("old", result)
+        assertEquals(listOf("reuse:old:5, 9"), calls)
+    }
+
+    @Test fun `unsupported or rejected retargeting recreates the session`() {
+        val calls = mutableListOf<String>()
+        val result = GameThreadHints.updateSession("old", setOf(5),
+            reuse = { _, _ -> calls.add("reuse"); false },
+            close = { calls.add("close:$it") },
+            create = { calls.add("create:${it.single()}"); "new" })
+        assertEquals("new", result)
+        assertEquals(listOf("reuse", "close:old", "create:5"), calls)
+    }
+
+    @Test fun `no eligible threads always closes hints without replacement`() {
+        val calls = mutableListOf<String>()
+        val result = GameThreadHints.updateSession("old", emptySet(),
+            reuse = { _, _ -> calls.add("reuse"); true },
+            close = { calls.add("close:$it") },
+            create = { calls.add("create"); "new" })
+        assertEquals(null, result)
+        assertEquals(listOf("close:old"), calls)
+    }
 }
-
-

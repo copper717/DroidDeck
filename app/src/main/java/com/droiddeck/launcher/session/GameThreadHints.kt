@@ -97,7 +97,7 @@ object GameThreadHints {
                     else -> pick(boosted, busy)
                 }
                 if (next != boosted) {
-                    session = update(hm, session, next, timing.targetNs)
+                    session = update(hm, session, next, timing.targetNs, targetNs)
                     targetNs = timing.targetNs
                     boosted = if (session == null) emptySet() else next
                     Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
@@ -129,15 +129,41 @@ object GameThreadHints {
         }
     }
 
-    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>, targetNs: Long): PerformanceHintManager.Session? {
-        session?.close()
-        if (tids.isEmpty()) return null
-        return try {
-            hm.createHintSession(tids.toIntArray(), targetNs)
-        } catch (t: RuntimeException) {
-            Log.w(TAG, "createHintSession", t)
-            null
+    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>,
+                       targetNs: Long, previousTargetNs: Long): PerformanceHintManager.Session? =
+        updateSession(session, tids,
+            reuse = { active, threads ->
+                if (Build.VERSION.SDK_INT >= 34) {
+                    try {
+                        active.setThreads(threads)
+                        if (targetNs != previousTargetNs) active.updateTargetWorkDuration(targetNs)
+                        true
+                    } catch (t: RuntimeException) {
+                        Log.w(TAG, "setThreads", t)
+                        false
+                    }
+                } else false
+            },
+            close = { it.close() },
+            create = { threads ->
+                try {
+                    hm.createHintSession(threads, targetNs)
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "createHintSession", t)
+                    null
+                }
+            })
+
+    internal fun <S : Any> updateSession(session: S?, tids: Set<Int>, reuse: (S, IntArray) -> Boolean,
+                                         close: (S) -> Unit, create: (IntArray) -> S?): S? {
+        if (tids.isEmpty()) {
+            session?.let(close)
+            return null
         }
+        val threads = tids.toIntArray()
+        if (session != null && reuse(session, threads)) return session
+        session?.let(close)
+        return create(threads)
     }
 
     internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
@@ -302,5 +328,3 @@ object GameThreadHints {
         return total
     }
 }
-
-
