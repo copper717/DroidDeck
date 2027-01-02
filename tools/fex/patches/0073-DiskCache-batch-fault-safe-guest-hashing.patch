@@ -1,0 +1,11 @@
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -28,7 +28,7 @@
+ namespace {
+ template<typename UpdateFn>
+ bool HashGuestMemory(UpdateFn&& Update, uint64_t Address, uint64_t Size) {
+-  uint8_t Buffer[256];
++  uint8_t Buffer[1024];
+   while (Size) {
+     const uint64_t Chunk = std::min<uint64_t>(Size, sizeof(Buffer));
+     if (!FEXCore::Utils::FaultSafeRead::Copy(Buffer, reinterpret_cast<const void*>(Address), Chunk)) {
