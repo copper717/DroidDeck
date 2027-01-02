@@ -85,7 +85,7 @@ object GameThreadHints {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val safe = !pm.isPowerSaveMode && pm.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE
                 val spare = !thermalGate.allowsHints(now, safe, soc, fps)
-                val busy = if (!spare && scanDue(pacedFor, boosted)) scanner.sample() else {
+                val busy = if (!spare && scanDue(pacedFor, boosted)) scanner.sample(boosted) else {
                     if (spare) scanner.reset()
                     emptyMap()
                 }
@@ -253,18 +253,27 @@ object GameThreadHints {
 
     private fun readName(path: String) = try { File(path).readText().trim() } catch (_: Exception) { "?" }
 
+    internal fun retainedThreads(boosted: Set<Int>, owners: Map<Int, Int>, top: Set<Int>, live: Set<Int>): Map<Int, Int> =
+        buildMap {
+            for (tid in boosted) {
+                val pid = owners[tid] ?: continue
+                if (pid !in top && pid in live) put(tid, pid)
+            }
+        }
+
     private class Scanner : AutoCloseable {
         private val self = Process.myPid()
         private val hz = Os.sysconf(OsConstants._SC_CLK_TCK).toDouble()
         private var lastNs = 0L
         private var lastProcess = HashMap<Int, Long>()
         private var lastThread = HashMap<Int, Long>()
+        private var lastOwners = HashMap<Int, Int>()
         private var lastBusy = HashMap<Int, Double>()
         private var processStats = HashMap<Int, KernelFile>()
         private var threadStats = HashMap<Int, KernelFile>()
         private val stat = ByteArray(2048)
 
-        fun sample(): Map<Int, Double> {
+        fun sample(boosted: Set<Int>): Map<Int, Double> {
             val now = System.nanoTime()
             val seconds = (now - lastNs) / 1e9
             lastNs = now
@@ -291,21 +300,32 @@ object GameThreadHints {
             val thread = HashMap<Int, Long>()
             val busy = HashMap<Int, Double>()
             val openThreads = HashMap<Int, KernelFile>()
+            val owners = HashMap<Int, Int>()
+            fun sampleThread(pid: Int, tid: Int) {
+                val previousOwner = lastOwners[tid] == pid
+                val file = (if (previousOwner) threadStats.remove(tid) else null) ?: KernelFile("/proc/$pid/task/$tid/stat")
+                val ticks = cpuTicks(file) ?: return
+                openThreads[tid] = file
+                owners[tid] = pid
+                thread[tid] = ticks
+                if (previousOwner) lastThread[tid]?.let { before ->
+                    threadShare(ticks - before, hz, seconds, lastBusy[tid])?.let { busy[tid] = it }
+                }
+            }
             for ((pid, _) in top) {
                 File("/proc/$pid/task").list()?.forEach { entry ->
                     val tid = entry.toIntOrNull() ?: return@forEach
-                    val file = threadStats.remove(tid) ?: KernelFile("/proc/$pid/task/$tid/stat")
-                    val ticks = cpuTicks(file) ?: return@forEach
-                    openThreads[tid] = file
-                    thread[tid] = ticks
-                    lastThread[tid]?.let { before ->
-                        threadShare(ticks - before, hz, seconds, lastBusy[tid])?.let { busy[tid] = it }
-                    }
+                    sampleThread(pid, tid)
                 }
+            }
+            val topIds = top.mapTo(HashSet()) { it.first }
+            for ((tid, pid) in retainedThreads(boosted, lastOwners, topIds, process.keys)) {
+                if (readName("/proc/$pid/comm") !in NOT_GAMES) sampleThread(pid, tid)
             }
             threadStats.values.forEach { it.close() }
             threadStats = openThreads
             lastThread = thread
+            lastOwners = owners
             lastBusy = busy
             return busy
         }
@@ -316,7 +336,7 @@ object GameThreadHints {
             if (lastNs == 0L) return
             close()
             processStats.clear(); threadStats.clear()
-            lastProcess.clear(); lastThread.clear(); lastBusy.clear()
+            lastProcess.clear(); lastThread.clear(); lastOwners.clear(); lastBusy.clear()
             lastNs = 0L
         }
 

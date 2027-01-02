@@ -1,0 +1,23 @@
+--- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+@@ -476,6 +476,11 @@
+ }
+ 
+ bool ConstrainedRAPass::TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header* IROp) {
++  const bool SameRegister = PhysicalRegister(LastNode) == PhysicalRegister(CodeNode);
++  if (!SameRegister && IROp->Op != OP_PUSH && IROp->Op != OP_POP && IROp->Op != OP_DIV && IROp->Op != OP_UDIV &&
++      IROp->Op != OP_XGETBV) {
++    return false;
++  }
+   auto LastOp = IR->GetOp<IROp_Header>(LastNode);
+ 
+   if (IROp->Op == OP_PUSH && LastOp->Op == OP_PUSH) {
+@@ -530,7 +535,7 @@
+   // arm64 is 3-address code, we can optimize these out.
+   //
+   // Note we rely on the short-circuiting here.
+-  if (PhysicalRegister(LastNode) == PhysicalRegister(CodeNode) && KillMove(LastOp, IROp, LastNode, CodeNode)) {
++  if (SameRegister && KillMove(LastOp, IROp, LastNode, CodeNode)) {
+     LOGMAN_THROW_A_FMT(!PhysicalRegister(CodeNode).IsInvalid(), "invariant");
+ 
+     int NumArgs = IR::GetRAArgs(IROp->Op);

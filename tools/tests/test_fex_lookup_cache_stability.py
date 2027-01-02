@@ -12,7 +12,7 @@ def postimage(name):
     source = os.environ.get("FEX_PATCHED_SOURCE")
     if source:
         core = pathlib.Path(source) / "FEXCore/Source/Interface/Core"
-        if name.startswith("0072"):
+        if name.startswith(("0072", "0075")):
             return (core.parent / "IR/Passes/RegisterAllocationPass.cpp").read_text()
         names = ("LookupCache.cpp", "LookupCache.h") if name.startswith("0069") else ("DiskCache.cpp", "DiskCache.h")
         return "\n".join((core / filename).read_text() for filename in names)
@@ -281,6 +281,37 @@ int main() {
         assert(a.SourceRegisterMask(&op,&a.Classes[cls])==expected);
         assert(a.Select(&a.Classes[cls],&op)==a.ReferenceSelect(cls,&op,checks));
     }
+}
+""")
+
+    def test_post_ra_merge_rejects_impossible_register_pairs(self):
+        source = postimage("0075-*.patch")
+        start = source.index("  const bool SameRegister =")
+        stop = source.index("  auto LastOp", start)
+        guard = source[start:stop]
+        self.assertIn("if (SameRegister && KillMove(", source)
+        self.run_cpp(r"""
+#include <cassert>
+enum Opcode { OP_PUSH, OP_POP, OP_DIV, OP_UDIV, OP_XGETBV, OP_AND, OP_OR, OP_STORE, OP_COPY };
+struct IROp_Header { Opcode Op; };
+int PhysicalRegister(int node) { return node; }
+bool reaches_merge(int LastNode, int CodeNode, IROp_Header* IROp) {
+""" + guard + r"""
+    return true;
+}
+int main() {
+    unsigned checked=0, skipped=0;
+    for(int op=OP_PUSH; op<=OP_COPY; ++op) {
+        IROp_Header header{static_cast<Opcode>(op)};
+        for(int last=0; last<32; ++last) for(int current=0; current<32; ++current) {
+            bool expected = (last == current || op <= OP_XGETBV);
+            bool actual = reaches_merge(last, current, &header);
+            assert(actual == expected);
+            ++checked;
+            if (!actual) ++skipped;
+        }
+    }
+    assert(checked==9216 && skipped==3968);
 }
 """)
 

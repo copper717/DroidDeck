@@ -4,6 +4,7 @@
 #include "vk_loader.h"
 #include "layer_copy_choice.h"
 #include "vk_external_image_sync.h"
+#include "sync_fd_wait.h"
 #include "vk_linear_dmabuf.h"
 #include "dmabuf_trial.h"
 #include "sc_layer.h"
@@ -3299,6 +3300,10 @@ int vkp_can_wait_sync_fd(void) { return g_import_sem_fd != NULL && g_wait_sem !=
 static int take_wait_fd(int fd) {
     if (fd < 0) return 0;
     if (vkp_can_wait_sync_fd()) {
+        if (dd_sync_fd_ready(fd, 0)) {
+            close(fd);
+            return 0;
+        }
         VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
                                          .semaphore = g_wait_sem, .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
                                          .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = fd};
@@ -3312,11 +3317,9 @@ static int take_wait_fd(int fd) {
             droiddeck_log("perf", "layer buffers: importing a release fence as a GPU wait failed; waiting for it on the CPU");
         }
     }
-    struct pollfd p = {.fd = fd, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    const int ready = dd_sync_fd_ready(fd, 100);
     close(fd);
-    return r == 0 ? -1 : 0;
+    return ready ? 0 : -1;
 }
 
 static void send_hdr_metadata(const struct droiddeck_color *c) {
@@ -3973,13 +3976,9 @@ static int merge_wait_fds(int a, int b) {
         close(b);
         return m.fence;
     }
-    struct pollfd p = {.fd = b, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    const int ready = dd_sync_fd_ready(b, 100);
     close(b);
-    if (r != 0) return a;
-    p.fd = a;
-    do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
+    if (ready) return a;
     close(a);
     return -2;
 }
@@ -3988,14 +3987,12 @@ static int merge_wait_fds(int a, int b) {
 static int add_source_fd(int wait_fd, int src_fd) {
     if (src_fd < 0 || wait_fd == -1) return src_fd < 0 ? wait_fd : src_fd;
     struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = src_fd};
-    struct pollfd p = {.fd = src_fd, .events = POLLIN};
-    int r = wait_fd == -2;
-    if (!r && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
+    if (wait_fd != -2 && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
         close(wait_fd);
         wait_fd = m.fence;
-    } else if (!r) {
-        do { r = poll(&p, 1, 1000); } while (r < 0 && errno == EINTR);
-        if (r <= 0) { close(wait_fd); wait_fd = -2; }
+    } else if (wait_fd != -2 && !dd_sync_fd_ready(src_fd, 1000)) {
+        close(wait_fd);
+        wait_fd = -2;
     }
     close(src_fd);
     return wait_fd;

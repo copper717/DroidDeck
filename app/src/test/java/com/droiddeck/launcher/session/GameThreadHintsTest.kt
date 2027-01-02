@@ -56,6 +56,16 @@ class GameThreadHintsTest {
         assertEquals(setOf(1, 5), GameThreadHints.pick(setOf(1), busy))
     }
 
+    @Test fun `boosted threads outside the top processes keep a bounded sampling fallback`() {
+        val owners = mapOf(10 to 100, 11 to 100, 20 to 200, 30 to 300, 40 to 400)
+        assertEquals(mapOf(10 to 100), GameThreadHints.retainedThreads(
+            setOf(10, 20, 30), owners, setOf(200), setOf(100, 200, 400)))
+        assertEquals(emptyMap<Int, Int>(), GameThreadHints.retainedThreads(
+            emptySet(), owners, emptySet(), owners.values.toSet()))
+        assertEquals(mapOf(10 to 100, 11 to 100), GameThreadHints.retainedThreads(
+            setOf(10, 11), owners, setOf(400), owners.values.toSet()))
+    }
+
     @Test fun `a thread gone from proc is dropped`() {
         assertEquals(setOf(2), GameThreadHints.pick(setOf(1, 2), mapOf(2 to 0.7)))
     }
