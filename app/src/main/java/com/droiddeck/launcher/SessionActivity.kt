@@ -207,6 +207,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun picturePortrait(config: android.content.res.Configuration = resources.configuration): Boolean =
         config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private var integerScaling by mutableStateOf(false)
+    private var gameScaling by mutableStateOf("fit")
     private var cursorSizePercent by mutableIntStateOf(100)
     private var gameZoom by mutableStateOf(SessionState.gameZoom)
     private var avoidNotch = false
@@ -254,7 +255,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             "right" -> ALIGN_PICTURE_RIGHT
             else -> ALIGN_CENTER
         }
-        WaylandCompositor.nativeSetScaleMode(if (active && integerScaling && SessionState.mode == SessionService.MODE_STEAM) SCALE_INTEGER else SCALE_FIT, alignment)
+        val mode = if (active && integerScaling && SessionState.mode == SessionService.MODE_STEAM) SCALE_INTEGER else when (gameScaling) {
+            "fill" -> SCALE_FILL
+            "stretch" -> SCALE_STRETCH
+            else -> SCALE_FIT
+        }
+        WaylandCompositor.nativeSetScaleMode(mode, alignment)
     }
     private var unfoldedPanel by mutableStateOf<OnScreenControls?>(null)
     private var unfoldedColumn: android.widget.LinearLayout? = null
@@ -1230,6 +1236,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         fpsLimit = SessionState.fpsLimit
         com.droiddeck.launcher.power.PowerManager.setTargetListener(fpsTargetListener)
+        com.droiddeck.launcher.power.PowerManager.setSmartListener(smartTargetListener)
         phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
@@ -1587,7 +1594,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     dismissFieldKeyboard()
                 }
             }
-            androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, SessionState.running, pipUi, cardboard.enabled) { applyGameAlignment() }
+            androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, gameScaling, SessionState.running, pipUi, cardboard.enabled) { applyGameAlignment() }
             DroidDeckTheme {
             if (pipUi) {
                 if (SessionState.suspended) androidx.compose.foundation.layout.Box(
@@ -2176,6 +2183,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnBlackFrameInsertion: (Boolean) -> Unit = { on ->
         SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
         blackFrameInsertion = on
+        if (com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps > 0 ||
+            com.droiddeck.launcher.power.PowerManager.activeSmartTargetFps > 0) applyOutputPacing()
         CompositorHost.setBlackFrameInsertion(on, refreshHz(), compositorFpsLimit(), outputFpsLimit(), outputFrameRateVote(refreshHz()))
     }
     private val menuOnFrameGenPick: (FrameGen.Mode) -> Unit = { mode ->
@@ -3451,6 +3460,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
+        gameScaling = SessionPrefs.gameScaling(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
         applyNotchInset()
         hudOn = SessionPrefs.hudEnabled(this)
@@ -4100,12 +4110,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return display?.refreshRate ?: 0f
     }
 
+    @Volatile private var smartGuestLimit = 0
+
+    private fun effectiveSessionFpsLimit(): Int =
+        com.droiddeck.launcher.power.SmartPacing.sessionLimit(SessionState.fpsLimit, smartGuestLimit, noSteamSession())
+
     private fun compositorFpsLimit(): Int = SessionPrefs.compositorFpsLimit(
-        mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0, hostCap = hostFrameCap(),
+        mirrorRefreshLimit(), if (noSteamSession()) effectiveSessionFpsLimit() else 0, hostCap = hostFrameCap(),
     )
 
     private fun outputFpsLimit(): Int =
-        SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
+        SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) effectiveSessionFpsLimit() else 0)
 
     private val panelHold = PerfMode.PanelHold(PANEL_HELD_RETRY_MS)
     private val panelHeldHz get() = panelHold.heldHz
@@ -4137,6 +4152,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun applyOutputPacing() {
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
+        val smartTarget = com.droiddeck.launcher.power.PowerManager.activeSmartTargetFps.takeIf {
+            SessionState.fpsLimit <= 0 && frameGen?.engine == FrameGen.ENGINE_OFF &&
+                !blackFrameInsertion && glassesScreen == null && !bottomOutputActive
+        } ?: 0
+        val nextGuestLimit = if (noSteamSession()) smartTarget else 0
+        if (nextGuestLimit != smartGuestLimit) {
+            smartGuestLimit = nextGuestLimit
+            gamescopeFrameLimit.restart()
+        }
         val ownLimit = outputFpsLimit()
         val frameGenFactor = frameGen?.outputFactor ?: 1
         val frameGenTarget = frameGen?.target ?: 0
@@ -4145,10 +4169,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             frameGenFactor, frameGenTarget,
         )
         val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
+        val autoTarget = com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps
+        val powerPanel = autoTarget > 0 && SessionState.fpsLimit == autoTarget && frameGen?.engine == FrameGen.ENGINE_OFF &&
+            !blackFrameInsertion && glassesScreen == null && !bottomOutputActive
+        val efficientPanel = powerPanel || smartTarget > 0
+        val panelContent = if (powerPanel) autoTarget else if (smartTarget > 0) smartTarget else content
         if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
             val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
             val targetChanged = !ratesChanged &&
-                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested),
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, panelContent, mirrorRefreshLimit(), requested, efficientPanel),
                     PerfMode.activeRefreshHz(this))
             val reachedTarget = !ratesChanged && !targetChanged && panelHold.updateRunning(PerfMode.activeRefreshHz(this))
             if (ratesChanged || targetChanged || reachedTarget) {
@@ -4158,7 +4187,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         } else if (panelHeld && panelHold.updateRunning(PerfMode.activeRefreshHz(this))) {
             uiHandler.removeCallbacks(panelHeldRetry)
         }
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
+        Log.i(TAG, "perf: " + PerfMode.apply(this, panelContent, mirrorRefreshLimit(), requested, panelHeld, efficientPanel))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
@@ -5288,7 +5317,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var desiredOverlayPlanes = -1
     private val overlayPlanes = gamescopeConvar("wayland_overlay_planes", -1) { desiredOverlayPlanes }
     private val gamescopeFrameLimit = gamescopeConvar("debug_set_fps_limit", null) {
-        SessionPrefs.gamescopeFrameLimit(noSteamSession(), SessionState.fpsLimit)
+        SessionPrefs.gamescopeFrameLimit(noSteamSession(), effectiveSessionFpsLimit())
     }
     @Volatile private var guestRefresh = 0
     @Volatile private var guestFrameRate = 0
@@ -9001,12 +9030,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val steamControllerListener: () -> Unit = { uiHandler.post { updatePadMotion(); refreshControls() } }
     private val fpsTargetListener: (Int) -> Unit = { fps ->
         runOnUiThread {
+            if (fps != com.droiddeck.launcher.power.PowerManager.activeAutoTargetFps) return@runOnUiThread
             val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
             if (SessionState.fpsLimit != value) {
                 SessionState.fpsLimit = value
                 fpsLimit = value
-                applyOutputPacing()
                 gamescopeFrameLimit.restart()
+            }
+            applyOutputPacing()
+        }
+    }
+    private val smartTargetListener: (Int) -> Unit = { fps ->
+        runOnUiThread {
+            if (!isDestroyed && fps == com.droiddeck.launcher.power.PowerManager.activeSmartTargetFps) {
+                applyOutputPacing()
             }
         }
     }
@@ -9032,6 +9069,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
+        com.droiddeck.launcher.power.PowerManager.clearSmartListener(smartTargetListener)
         if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
         releasePictureHolds()
         releaseFreezeHold()
@@ -9255,6 +9293,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private val steamVrWorker = java.util.concurrent.ThreadPoolExecutor(0, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
             java.util.concurrent.LinkedBlockingQueue()) { Thread(it, "steamvr") }
         private const val SCALE_FIT = 1
+        private const val SCALE_STRETCH = 2
+        private const val SCALE_FILL = 3
         private const val SCALE_INTEGER = 4
         private const val ALIGN_CENTER = 0
         private const val ALIGN_PICTURE_TOP = 3

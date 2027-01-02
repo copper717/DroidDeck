@@ -15,6 +15,9 @@ enum class AutoStatus { WARMING_UP, HOLDING, RAISING, LOWERING, UNREACHABLE, THE
  */
 class AutoSample(
     val fps: Double, val lateFraction: Double, val pressure: DoubleArray, val tempC: Double, val batteryC: Double? = null,
+    val systemThermalHot: Boolean = false,
+    val thermalReadable: Boolean = true,
+    val chipTempKnown: Boolean = true,
 )
 
 /**
@@ -44,9 +47,16 @@ class AutoGovernor(
     private var lastCut = -1
     private var lastCutFrom = 0
     private var hotFor = 0
+    private var coolingFor = 0
+    private var recoveryNeedsChip = false
+
+    val learningReady: Boolean
+        get() = steady >= LEARNING_STEADY_S && settle == 0 && status != AutoStatus.THERMAL
+
+    fun invalidateLearning() { steady = 0 }
 
     fun reset(target: Boolean = false) {
-        steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1; hotFor = 0
+        steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1; hotFor = 0; coolingFor = 0; recoveryNeedsChip = false
         if (target) for (i in ceilings.indices) learnedFloor[i] = floors[i]
         status = AutoStatus.WARMING_UP
     }
@@ -56,24 +66,38 @@ class AutoGovernor(
      * battery heat do it long before the chip is hot, so above it Auto cuts a step every few seconds and never raises.
      */
     fun tick(sample: AutoSample, targetFps: Int, bias: Bias, batteryLimitC: Int? = null): Boolean {
+        val batteryHot = batteryLimitC != null && sample.batteryC != null && sample.batteryC >= batteryLimitC
+        if (sample.tempC >= thermalGuardC || batteryHot || sample.systemThermalHot) {
+            steady = 0; short = 0; stuck = 0; settle = 0; lastCut = -1
+            status = AutoStatus.THERMAL
+            coolingFor = 0
+            recoveryNeedsChip = recoveryNeedsChip || (sample.chipTempKnown && sample.tempC >= thermalGuardC)
+            hotFor++
+            if (hotFor >= THERMAL_HOLD_S) {
+                hotFor = 0
+                return cutHottest()
+            }
+            return false
+        }
+        hotFor = 0
+        if (!sample.thermalReadable || (batteryLimitC != null && sample.batteryC == null)) {
+            steady = 0; short = 0; stuck = 0; coolingFor = 0
+            return false
+        }
+        if (status == AutoStatus.THERMAL) {
+            val cooled = (!recoveryNeedsChip || sample.chipTempKnown) && sample.tempC <= thermalGuardC - RECOVERY_SOC_MARGIN_C &&
+                (batteryLimitC == null || sample.batteryC!! <= batteryLimitC - RECOVERY_BATTERY_MARGIN_C)
+            coolingFor = if (cooled) coolingFor + 1 else 0
+            if (coolingFor < RECOVERY_HOLD_S) return false
+            coolingFor = 0
+            recoveryNeedsChip = false
+            status = AutoStatus.WARMING_UP
+        }
         if (sample.fps < MIN_FPS) {
             steady = 0
             return false
         }
-        if (settle > 0) settle--
-        val batteryHot = batteryLimitC != null && sample.batteryC != null && sample.batteryC >= batteryLimitC
-        if (sample.tempC >= thermalGuardC || batteryHot) {
-            hotFor++
-            if (hotFor >= THERMAL_HOLD_S && cutHottest()) {
-                hotFor = 0
-                status = AutoStatus.THERMAL
-                return true
-            }
-        } else hotFor = 0
-        if (batteryHot) {
-            status = AutoStatus.THERMAL
-            return false
-        }
+        if (settle > 0 && --settle == 0) lastCut = -1
 
         val behind = sample.fps < targetFps * (1 - FPS_TOLERANCE) || sample.lateFraction > bias.lateTolerance
         return if (behind) onBehind(sample, bias) else onSteady(sample, bias)
@@ -110,8 +134,9 @@ class AutoGovernor(
         steady++
         if (status == AutoStatus.UNREACHABLE || status == AutoStatus.WARMING_UP || status == AutoStatus.RAISING) status = AutoStatus.HOLDING
         if (steady < bias.holdSeconds || settle > 0) return false
-        val pick = ceilings.indices.filter { ceilings[it] > maxOf(floors[it], learnedFloor[it]) }
-            .minByOrNull { sample.pressure.getOrElse(it) { 0.0 } } ?: return false
+        val pick = ceilings.indices.filter { ceilings[it] > maxOf(floors[it], learnedFloor[it]) &&
+            sample.pressure.getOrElse(it) { 1.0 } < BUSY_PRESSURE }
+            .minByOrNull { sample.pressure[it] } ?: return false
         val roomy = sample.pressure.getOrElse(pick) { 0.0 } < ROOMY_PRESSURE
         lastCutFrom = ceilings[pick]
         ceilings[pick] = (ceilings[pick] - if (roomy) 2 else 1).coerceAtLeast(maxOf(floors[pick], learnedFloor[pick]))
@@ -132,9 +157,21 @@ class AutoGovernor(
     companion object {
         const val THERMAL_GUARD_C = 88.0
         const val THERMAL_HOLD_S = 3
+        const val RECOVERY_HOLD_S = 10
+        private const val RECOVERY_SOC_MARGIN_C = 3.0
+        private const val RECOVERY_BATTERY_MARGIN_C = 1.0
         const val FPS_TOLERANCE = 0.05
         const val UNREACHABLE_S = 10
         const val ROOMY_PRESSURE = 0.4
+        private const val BUSY_PRESSURE = 0.85
         const val MIN_FPS = 1.0
+        const val LEARNING_STEADY_S = 15
+
+        fun cpuPressure(current: Int?, ceiling: Int, busiestCore: Int?): Double =
+            maxOf(pressure(current, ceiling), (busiestCore ?: 0).coerceIn(0, 100) / 100.0)
+
+        fun pressure(current: Int?, ceiling: Int): Double =
+            if (current == null || current <= 0 || ceiling <= 0) 0.5
+            else (current.toDouble() / ceiling).coerceIn(0.0, 1.0)
     }
 }

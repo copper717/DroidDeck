@@ -1049,7 +1049,10 @@ internal object EnhancedSessionLogShare {
         "device.txt", "network.txt", "events.jsonl", "memory.csv", "capture.json", "crash.log",
         "frame-trace.log", "process-trace.log", "game-lifecycle.log", "launches.log", "tools.tsv", "wanted.tsv", "prefixes.json",
         "battlenet.log", "spawned.log", "flatpak-install.log", "droiddeck-steamvr-install.log", "cef_log.txt", "cef_log.previous.txt",
-        "droiddeck-bionic.log",
+        "droiddeck-bionic.log", "benchmark-workload.jsonl", "benchmark-cpu.jsonl",
+        "benchmark-status.jsonl", "benchmark-fex.jsonl",
+        "benchmark-v4-status.jsonl", "benchmark-v4-native.jsonl", "benchmark-v4-windows.jsonl",
+        "benchmark-v4-arm64-telemetry.jsonl", "benchmark-v4-x86_64-telemetry.jsonl",
         "console_log.txt", "webhelper_js.txt", "controller_support.txt", "systemperfmanager.txt",
         "droiddeck-steamvr-launch.log", "droiddeck-vrstartup.log",
         "rpcs3", "RPCS3.log", "upscaler.log", "unity", "Player.log", "Player-prev.log", "machlator", "last-run.txt", "npu-prep-status",
@@ -1070,6 +1073,9 @@ internal object EnhancedSessionLogShare {
     private val CRITICAL_SESSION_FILES = listOf(
         "session.log", "app.log", "wayland.log", "audio.log", "device.txt", "network.txt",
         "events.jsonl", "memory.csv", "capture.json", "crash.log",
+        "benchmark-workload.jsonl", "benchmark-cpu.jsonl", "benchmark-status.jsonl", "benchmark-fex.jsonl",
+        "benchmark-v4-status.jsonl", "benchmark-v4-native.jsonl", "benchmark-v4-windows.jsonl",
+        "benchmark-v4-arm64-telemetry.jsonl", "benchmark-v4-x86_64-telemetry.jsonl",
     )
     private const val RECENT_MILLIS = 7L * 24 * 60 * 60 * 1000
     private const val STORE_LOG_SCAN = 512
@@ -1087,3 +1093,4 @@ internal object EnhancedSessionLogShare {
     private const val MAX_MANIFEST_RECORDS = 512
     private const val MAX_DISCOVERY_VISITS = 4096
 }
+

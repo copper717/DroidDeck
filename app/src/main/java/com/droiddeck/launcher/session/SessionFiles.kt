@@ -92,6 +92,7 @@ object SessionFiles {
         AddonPack.ROCKSTAR to "usr/local/lib/droiddeck-rockstar",
         AddonPack.EPIC to "usr/local/lib/droiddeck-epic",
         AddonPack.DIRT to "usr/local/lib/droiddeck-dirt",
+        AddonPack.BENCHMARK to "usr/local/lib/droiddeck-benchmark",
     )
 
     /** Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting. */
@@ -276,6 +277,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-session-bus" to "usr/local/bin/droiddeck-session-bus",
             "usr/local/bin/droiddeck-open" to "usr/local/bin/droiddeck-open",
             "usr/local/bin/droiddeck-proton-run" to "usr/local/bin/droiddeck-proton-run",
+            "usr/local/bin/droiddeck-benchmark" to "usr/local/bin/droiddeck-benchmark",
             "usr/local/bin/droiddeck-trainers" to "usr/local/bin/droiddeck-trainers",
             "usr/local/bin/droiddeck-innoextract" to "usr/local/bin/droiddeck-innoextract",
             "usr/local/lib/droiddeck-inno/innoextract" to "usr/local/lib/droiddeck-inno/innoextract",

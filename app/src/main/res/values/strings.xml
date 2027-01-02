@@ -2837,6 +2837,7 @@
     <string name="companions_browse">Browse</string>
     <string name="companions_pick">Choose a .ddcompanion file from any folder</string>
     <string name="rail_nexus">Nexus Mods</string>
+    <string name="rail_re_engine_mods">Mod Manager</string>
     <string name="nexus_search">Search mods or paste a Nexus link</string>
     <string name="nexus_finding_games">Finding your games on Nexus Mods…</string>
     <string name="nexus_no_games">None of your installed games are on Nexus Mods.</string>
@@ -3377,6 +3378,9 @@
     <string name="frame_gen_use_global">Use global setting</string>
     <string name="display_integer_scaling">Integer scaling</string>
     <string name="display_integer_scaling_hint">Uses the largest whole-number scale that fits. May crop screen edges. If the source is larger than the output, fractional scaling fits the full image. Resolution is configured separately.</string>
+    <string name="display_game_scaling">Game scaling</string>
+    <string name="display_game_scaling_hint">Choose how games are scaled to the display. Applies to the next session.</string>
+    <string name="display_scaling_fill">Fill (crop edges)</string>
     <string name="display_scaling_fit">Fit</string>
     <string name="display_filter">Scaling filter</string>
     <string name="display_filter_hint">Shared by Steam and Desktop.</string>
@@ -5551,4 +5555,17 @@
     <string name="tasks_switch_failed">Could not switch to that window</string>
     <string name="perf_cursor_size">Mouse cursor size</string>
     <string name="perf_cursor_size_hint">Scale the Gamescope cursor in Steam sessions. Desktop mode uses Plasma\'s cursor size. Applies to new sessions.</string>
+    <string name="smart_pacing_title">Smart Auto Performance</string>
+    <string name="smart_pacing_enabled">Software pacing (no root)</string>
+    <string name="smart_pacing_hint">For this game: adapts the frame target and compatible screen refresh. Existing manual limits win; in Steam, match the recommended frame target using Steam’s limiter. CPU and GPU clocks stay untouched.</string>
+    <string name="smart_pacing_no_game">Start a game before enabling this feature.</string>
+    <string name="smart_pacing_target">Maximum frame target</string>
+    <string name="smart_pacing_current">Current recommended target (FPS)</string>
+    <string name="setup_benchmark_title">Performance Benchmark</string>
+    <string name="setup_benchmark_cpu">Fixed CPU and translation test</string>
+    <string name="setup_benchmark_hint">Runs the same x86-64 workload through Proton three times on one and four threads. Ends automatically and saves its log.</string>
+    <string name="setup_benchmark_missing">This build does not contain the Windows benchmark.</string>
+    <string name="setup_benchmark_start">Start Benchmark</string>
+    <string name="setup_benchmark_log">Benchmark log</string>
+    <string name="setup_benchmark_log_hint">Share the latest finished benchmark, including CPU samples and FEX component information.</string>
 </resources>

@@ -1,0 +1,94 @@
+--- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+@@ -156,29 +156,29 @@
+ 
+     Class->Available |= RegBits;
+   }
+ 
+-  bool HasSource(IROp_Header* I, PhysicalRegister Reg) {
+-    int NumArgs = IR::GetRAArgs(I->Op);
++  uint32_t SourceRegisterMask(IROp_Header* I, const RegisterClassData* Class) {
++    const auto ClassIndex = static_cast<uint32_t>(Class - Classes);
++    uint32_t Mask = 0;
++    const int NumArgs = IR::GetRAArgs(I->Op);
+     for (int s = 0; s < NumArgs; ++s) {
+-      if (I->Args[s].IsImmediate()) {
+-        // When spilling for a destination, we'll see register sources
+-        if (PhysicalRegister(I->Args[s]) == Reg) {
+-          return true;
+-        }
++      auto V = I->Args[s];
++      PhysicalRegister Reg = PhysicalRegister::Invalid();
++      if (V.IsImmediate()) {
++        Reg = PhysicalRegister(V);
+       } else {
+-        // When spilling for SRA correctness, we'll see SSA sources. This is
+-        // pretty obscure.
+-        auto V = I->Args[s];
+         V.ClearKill();
+-
+-        if (IsValidArg(V) && SSAToReg[V.ID().Value] == Reg) {
+-          return true;
++        if (IsValidArg(V)) {
++          Reg = SSAToReg[V.ID().Value];
+         }
+       }
+-    }
+ 
+-    return false;
++      if (Reg.Class == ClassIndex) {
++        Mask |= GetRegBits(Reg);
++      }
++    }
++    return Mask;
+   }
+ 
+   Ref DecodeSRANode(const IROp_Header* IROp, Ref Node) {
+     if (IROp->Op == OP_LOADREGISTER || IROp->Op == OP_LOADPF || IROp->Op == OP_LOADAF) {
+@@ -288,32 +288,27 @@
+     // next-use has the /smallest/ unsigned IP.
+     Ref Candidate = nullptr;
+     uint32_t BestDistance = UINT32_MAX;
+     uint8_t BestReg = ~0;
+-    uint32_t Allocated = ((1u << Class->Count) - 1) & ~Class->Available;
++    const uint32_t Allocated = ((1u << Class->Count) - 1) & ~Class->Available & ~SourceRegisterMask(Exclude, Class);
+ 
+     foreach_bit(i, Allocated) {
+       Ref Node = Class->RegToSSA[i];
+-      auto Reg = SSAToReg[IR->GetID(Node).Value];
+-
+       LOGMAN_THROW_A_FMT(Node != nullptr, "Invariant3");
+-      LOGMAN_THROW_A_FMT(Reg.Reg == i, "Invariant4");
+-
+-      // Skip any source used by the current instruction, it is unspillable.
+-      if (!HasSource(Exclude, Reg)) {
+-        uint32_t NextUse = NextUses[IR->GetID(Node).Value];
+-
+-        // Prioritize remat over spilling. It is typically cheaper to remat a
+-        // constant multiple times than to spill a single value.
+-        if (!Rematerializable(IR->GetOp<IROp_Header>(Node))) {
+-          NextUse += 100000;
+-        }
++      const auto ID = IR->GetID(Node).Value;
++      LOGMAN_THROW_A_FMT(SSAToReg[ID].Reg == i, "Invariant4");
++      uint32_t NextUse = NextUses[ID];
++
++      // Prioritize remat over spilling. It is typically cheaper to remat a
++      // constant multiple times than to spill a single value.
++      if (!Rematerializable(IR->GetOp<IROp_Header>(Node))) {
++        NextUse += 100000;
++      }
+ 
+-        if (NextUse < BestDistance) {
+-          BestDistance = NextUse;
+-          BestReg = i;
+-          Candidate = Node;
+-        }
++      if (NextUse < BestDistance) {
++        BestDistance = NextUse;
++        BestReg = i;
++        Candidate = Node;
+       }
+     }
+ 
+     LOGMAN_THROW_A_FMT(Candidate != nullptr, "must've found something..");

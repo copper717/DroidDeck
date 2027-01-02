@@ -288,6 +288,8 @@ class FrontEndActions(
     val onRestartApp: () -> Unit = {},
     val onBackgroundAppLimit: (Int) -> Unit = {},
     val onShareLogs: () -> Unit = {},
+    val onStartBenchmark: () -> Unit = {},
+    val onShareBenchmark: () -> Unit = {},
     val onShareSessionLog: (File) -> Unit = {},
     val onSaveSessionLog: (File) -> Unit = {},
     val onDeleteSessionLog: (File, () -> Unit) -> Unit = { _, done -> done() },

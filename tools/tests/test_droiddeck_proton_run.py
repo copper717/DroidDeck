@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import runpy
 import struct
@@ -258,6 +260,27 @@ class WindowsDesktopTest(unittest.TestCase):
             self.assertEqual(env["SteamAppId"], "620")
             self.assertEqual(env["SteamGameId"], R["WINDOW_FRAMES_ID"])
             self.assertEqual(env["DISABLE_GAMESCOPE_WSI"], "1")
+
+
+class BenchmarkInventoryTest(unittest.TestCase):
+    def test_inventory_records_the_selected_wine_libraries_only_for_benchmark(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "proton"
+            logs = Path(root) / "logs"
+            logs.mkdir()
+            dll = folder / "files/lib/wine/aarch64-windows/libarm64ecfex.dll"
+            dll.parent.mkdir(parents=True)
+            dll.write_bytes(b"translated-library")
+            env = {"DD_DEBUG_DIR": str(logs)}
+            report = logs / "benchmark-fex.jsonl"
+            R["benchmark_inventory"](str(folder), "test-proton", env)
+            self.assertFalse(report.exists())
+            R["benchmark_inventory"](str(folder), "test-proton", {**env, "DD_BENCHMARK": "1"})
+            row = json.loads(report.read_text())
+            self.assertEqual(row["proton"], "test-proton")
+            self.assertEqual(row["files"]["libarm64ecfex.dll"], hashlib.sha256(dll.read_bytes()).hexdigest())
+            self.assertIsNone(row["files"]["libwow64fex.dll"])
+            self.assertFalse(row["x86_64_proton"])
 
 
 if __name__ == "__main__":

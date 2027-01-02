@@ -1,0 +1,334 @@
+Subject: [PATCH] LookupCache: reduce resize churn and reuse cleared L2 backing
+
+Sample cache misses with a monotonic clock every 16 hits, grow as before and require three low windows before shrinking. Reset L2 allocation after discard, use the final valid page and refill after exhaustion without repeating block registration. No guest instructions or memory ordering are changed.
+
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -48,64 +48,65 @@
+                                   ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE);
+   CTX->SyscallHandler->MarkOvercommitRange(PagePointer, TotalCacheSize);
+ 
+   // Allocate our memory backing our pages
+   // We need 32KB per guest page (One pointer per byte)
+   // XXX: We can drop down to 16KB if we store 4byte offsets from the code base
+   // We currently limit to 128MB of real memory for caching for the total cache size.
+   // Can end up being inefficient if we compile a small number of blocks per page
+   PageMemory = PagePointer + ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8;
+ 
+   // L1 Cache
+   L1Pointer = PageMemory + CODE_SIZE;
+   FEXCore::Allocator::VirtualName("FEXMem_Lookup_L1", reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
+ 
+   VirtualMemSize = ctx->Config.VirtualMemSize;
+ 
+   if (DynamicL1Cache()) {
+     // Start at minimum size when dynamic.
+     L1PointerMask = MIN_L1_ENTRIES - 1;
+   } else {
+     // Start at maximum instead.
+     L1PointerMask = MAX_L1_ENTRIES - 1;
+   }
+ }
+ 
+ LookupCache::~LookupCache() {
+   ctx->SyscallHandler->UnmarkOvercommitRange(PagePointer, TotalCacheSize);
+   FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+ 
+   // No need to free BlockLinks map.
+   // These will get freed when their memory allocators are deallocated.
+ }
+ 
+ void LookupCache::ClearL2Cache(const FEXCore::LookupCacheBaseLockToken& lk) {
+   // Clear out the page memory
+   // PagePointer and PageMemory are sequential with each other. Clear both at once.
+   FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer),
+                                       ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE, false);
+   AllocateOffset = 0;
+ }
+ 
+ void LookupCache::ClearThreadLocalCaches(const LookupCacheWriteLockToken&) {
+   // TODO: Preserve code cache entries?
+   // Clear L1 and L2 by clearing the full cache.
+   FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer), TotalCacheSize, false);
++  AllocateOffset = 0;
+ 
+   // TODO: Rename this member to avoid confusion with code caching
+   CachedCodePages.clear();
+ }
+ 
+ void LookupCache::ClearCache(const LookupCacheWriteLockToken& lk) {
+   // Clear L1 and L2 by clearing the full cache.
+   ClearThreadLocalCaches(lk);
+   Shared->ClearCache(lk);
+ }
+ 
+ void GuestToHostMap::ClearCache(const LookupCacheWriteLockToken&) {
+   // Allocate a new pointer from the BlockLinks pma again.
+   BlockLinks = BlockLinks_pma->new_object<BlockLinksMapType>();
+   // All code is gone, clear the block list
+   BlockList.clear();
+ }
+ 
+ } // namespace FEXCore
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -200,127 +200,138 @@
+ 
+       if (!DisableL2Cache()) {
+         // Try L2
+         const auto PageIndex = (Address & (VirtualMemSize - 1)) >> 12;
+         const auto PageOffset = Address & (0x0FFF);
+ 
+         const auto Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
+         auto LocalPagePointer = Pointers[PageIndex];
+ 
+         // Do we a page pointer for this address?
+         if (LocalPagePointer) {
+           // Find there pointer for the address in the blocks
+           auto BlockPointers = reinterpret_cast<LookupCacheEntry*>(LocalPagePointer);
+ 
+           if (BlockPointers[PageOffset].GuestCode == Address) {
+             L1Entry.GuestCode = Address;
+             L1Entry.HostCode = BlockPointers[PageOffset].HostCode;
+             HostPtr = L1Entry.HostCode;
+           }
+         }
+       }
+ 
+       if (!HostPtr) {
+         // Try L3
+         auto Entry = Shared->FindBlock(Address, lk);
+         if (Entry) {
+           CacheBlockMapping(Address, *Entry, false, lk);
+           HostPtr = Entry->HostCode;
+         }
+       }
+     }
+ 
+     if (HostPtr && DynamicL1Cache()) {
+       UpdateDynamicL1Stats(Thread, Address, HostPtr);
+     }
+ 
+     FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedCacheMissCount, 1);
+ 
+     return HostPtr;
+   }
+ 
+   void UpdateDynamicL1Stats(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddress, uint64_t HostCode) {
+     // If host pointer was found in L2 or L3, then add it to the counter.
+     // Keeping track not L1 misses, but specifically L2/L3 hits.
+     ++L2L3CacheHits;
+-
+-    const auto CurrentTime = std::chrono::system_clock::now();
++    // Amortize clock reads on the lookup miss path.
++    if ((L2L3CacheHits & 15) != 1) {
++      return;
++    }
++
++    const auto CurrentTime = std::chrono::steady_clock::now();
+     const auto Period = CurrentTime - LastPeriod;
+     if (Period >= SamplePeriod) {
+       // If larger than the sample period then check if we need to increase L1 cache size.
+       const double AveragePerSecond = static_cast<double>(L2L3CacheHits) /
+                                       static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(Period).count()) * 1000.0;
+ 
+       if (AveragePerSecond >= DynamicL1CacheIncreaseCountHeuristic()) {
++        LowHitWindows = 0;
+         if (CurrentL1Entries < MAX_L1_ENTRIES) {
+           // Entries whose address has the new mask bit set would be unreachable by InvalidateCache
+           FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(L1Pointer), CurrentL1Entries * sizeof(LookupCacheEntry), false);
+ 
+           CurrentL1Entries <<= 1;
+           L1PointerMask = CurrentL1Entries - 1;
+ 
+           // Update the thread's L1 pointer mask to increase how much cache it uses.
+           // Since we're in C-code, this is safe to update here.
+           Thread->CurrentFrame->State.L1Mask = GetScaledL1PointerMask();
+ 
+           // If L1 was just shrunk, then we just removed our cached entry. Add it back.
+           AddL1Entry(GuestAddress, HostCode);
+         }
+       } else if (AveragePerSecond < DynamicL1CacheDecreaseCountHeuristic()) {
+-        if (CurrentL1Entries > MIN_L1_ENTRIES) {
++        if (++LowHitWindows >= 3 && CurrentL1Entries > MIN_L1_ENTRIES) {
++          LowHitWindows = 0;
+           CurrentL1Entries >>= 1;
+           L1PointerMask = CurrentL1Entries - 1;
+ 
+           // Madvise the entries that we are dropping. Gives the memory back to the OS.
+           LookupCacheEntry* FirstZeroL1Entry = &reinterpret_cast<LookupCacheEntry*>(L1Pointer)[CurrentL1Entries];
+           size_t ZeroMemorySize = (MAX_L1_ENTRIES - CurrentL1Entries) * sizeof(LookupCacheEntry);
+           FEXCore::Allocator::VirtualDontNeed(FirstZeroL1Entry, ZeroMemorySize, false);
+ 
+           // Update the thread's L1 pointer mask to increase how much cache it uses.
+           // Since we're in C-code, this is safe to update here.
+           Thread->CurrentFrame->State.L1Mask = GetScaledL1PointerMask();
+         }
++        if (CurrentL1Entries == MIN_L1_ENTRIES) {
++          LowHitWindows = 0;
++        }
++      } else {
++        LowHitWindows = 0;
+       }
+ 
+       // Update Last period to start again.
+       LastPeriod = CurrentTime;
+       L2L3CacheHits = 0;
+     }
+   }
+ 
+   GuestToHostMap* Shared = nullptr;
+ 
+   bool HasBlockExecutableRange(uint64_t Page) {
+     auto lk = Shared->AcquireReadLock();
+     return Shared->HasBlockExecutableRange(Page, lk);
+   }
+ 
+   // Appends a list of Block {Address} to CodePages [Start, Start + Length)
+   // Returns true if new pages are marked as containing code
+   bool AddBlockExecutableRange(FEXCore::Core::InternalThreadState* Thread, auto& Addresses, uint64_t Start, uint64_t Length) {
+     std::optional<FEXCore::SHMStats::AccumulationBlock<uint64_t>> LockTime(
+       Thread->ThreadStats ? &Thread->ThreadStats->AccumulatedCacheWriteLockTime : nullptr);
+     auto lk = Shared->AcquireWriteLock();
+     LockTime.reset();
+ 
+     return Shared->AddBlockExecutableRange(Addresses, Start, Length, lk);
+   }
+ 
+   // Adds to Guest -> Host code mapping
+   void AddBlockMapping(FEXCore::Core::InternalThreadState* Thread, uint64_t Address, std::span<const uint64_t> CodePages, void* HostCode) {
+     std::optional<FEXCore::SHMStats::AccumulationBlock<uint64_t>> LockTime(
+       Thread->ThreadStats ? &Thread->ThreadStats->AccumulatedCacheWriteLockTime : nullptr);
+     auto lk = Shared->AcquireWriteLock();
+     LockTime.reset();
+ 
+     const auto& Entry = Shared->AddBlockMapping(Address, CodePages, HostCode, lk);
+ 
+     // There is no need to update L1 or L2, they will get updated on first lookup
+     // However, adding to L1 here increases performance
+     CacheBlockMapping(Address, Entry, true, lk);
+   }
+ 
+   // Invalidates L1/L2 for a given guest block
+   void InvalidateCache(uint64_t Address, const LookupCacheWriteLockToken& lk) {
+     // Do L1
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[Address & L1PointerMask];
+     if (L1Entry.GuestCode == Address) {
+@@ -390,110 +401,111 @@
+   }
+ 
+   // This needs to be taken before reads or writes to L2, L3, CodePages,
+   // and before writes to L1. Concurrent access from a thread that this LookupCache doesn't belong to
+   // may only happen during cross thread invalidation (::Erase).
+   // All other operations must be done from the owning thread.
+   // Some care is taken so that L1 lookups can be done without locks, and even tearing is unlikely to lead to a crash.
+   // This approach has not been fully vetted yet.
+   // Also note that L1 lookups might be inlined in the JIT Dispatcher and/or block ends.
+   auto AcquireWriteLock() {
+     return Shared->AcquireWriteLock();
+   }
+ 
+ private:
+   void AddL1Entry(uint64_t GuestAddress, uint64_t HostCode) {
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[GuestAddress & L1PointerMask];
+     L1Entry.GuestCode = GuestAddress;
+     L1Entry.HostCode = HostCode;
+   }
+ 
+   void CacheBlockMapping(uint64_t Address, const GuestToHostMap::BlockEntry& Entry, bool L1Only, const LookupCacheBaseLockToken& lk) {
+     for (const auto& CodePage : Entry.CodePages) {
+       CachedCodePages[CodePage >> 12].insert(Address);
+     }
+ 
+     // Do L1
+     AddL1Entry(Address, Entry.HostCode);
+ 
+     if (!DisableL2Cache() && !L1Only) {
+       // Do ful map
+       auto FullAddress = Address;
+       Address = Address & (VirtualMemSize - 1);
+ 
+       uint64_t PageOffset = Address & (0x0FFF);
+       Address >>= 12;
+ 
+       uintptr_t* Pointers = reinterpret_cast<uintptr_t*>(PagePointer);
+       uint64_t LocalPagePointer = Pointers[Address];
+       if (!LocalPagePointer) {
+         // We don't have a page pointer for this address
+         // Allocate one now if we can
+         uintptr_t NewPageBacking = AllocateBackingForPage();
+         if (!NewPageBacking) {
+           // Couldn't allocate, clear L2 and retry
+           ClearL2Cache(lk);
+-          CacheBlockMapping(FullAddress, Entry, false, lk);
+-          return;
++          NewPageBacking = AllocateBackingForPage();
++          LOGMAN_THROW_A_FMT(NewPageBacking != 0, "L2 cache cannot allocate an empty page");
+         }
+         Pointers[Address] = NewPageBacking;
+         LocalPagePointer = NewPageBacking;
+       }
+ 
+       // Add the new pointer to the page block
+       auto BlockPointers = reinterpret_cast<LookupCacheEntry*>(LocalPagePointer);
+ 
+       // This silently replaces existing mappings
+       BlockPointers[PageOffset].GuestCode = FullAddress;
+       BlockPointers[PageOffset].HostCode = Entry.HostCode;
+     }
+   }
+ 
+   uintptr_t AllocateBackingForPage() {
+     uintptr_t NewBase = AllocateOffset;
+     uintptr_t NewEnd = AllocateOffset + SIZE_PER_PAGE;
+ 
+-    if (NewEnd >= CODE_SIZE) {
++    if (NewEnd > CODE_SIZE) {
+       // We ran out of block backing space. Need to clear the block cache and tell the JIT cores to clear their caches as well
+       // Tell whatever is calling this that it needs to do it.
+       return 0;
+     }
+ 
+     AllocateOffset = NewEnd;
+     return PageMemory + NewBase;
+   }
+ 
+   // Maps from a page index to all blocks in the page that have at some point been fetched into L1/L2
+   fextl::map<uint64_t, fextl::robin_set<uint64_t>> CachedCodePages;
+ 
+   uintptr_t PagePointer;
+   uintptr_t PageMemory;
+   uintptr_t L1Pointer;
+   uintptr_t L1PointerMask;
+ 
+   size_t TotalCacheSize;
+ 
+   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
+   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.
+   constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
+   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
+ 
+   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
+   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);
+   constexpr static size_t MAX_L1_SIZE = MAX_L1_ENTRIES * sizeof(LookupCacheEntry);
+ 
+   size_t AllocateOffset {};
+ 
+   FEXCore::Context::ContextImpl* ctx;
+   uint64_t VirtualMemSize {};
+ 
+   size_t CurrentL1Entries = MIN_L1_ENTRIES;
+   uint64_t L2L3CacheHits {};
+-  std::chrono::time_point<std::chrono::system_clock> LastPeriod {};
++  unsigned LowHitWindows {};
++  std::chrono::steady_clock::time_point LastPeriod {std::chrono::steady_clock::now()};
+   constexpr static std::chrono::seconds SamplePeriod {1};
+   FEX_CONFIG_OPT(DynamicL1CacheIncreaseCountHeuristic, DYNAMICL1CACHEINCREASECOUNTHEURISTIC);
+   FEX_CONFIG_OPT(DynamicL1CacheDecreaseCountHeuristic, DYNAMICL1CACHEDECREASECOUNTHEURISTIC);
+ 
+   FEX_CONFIG_OPT(DynamicL1Cache, DYNAMICL1CACHE);
+   FEX_CONFIG_OPT(DisableL2Cache, DISABLEL2CACHE);
+ };
+ } // namespace FEXCore

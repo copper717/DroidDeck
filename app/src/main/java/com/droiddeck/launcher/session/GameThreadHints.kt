@@ -10,6 +10,7 @@ import android.system.OsConstants
 import android.util.Log
 import com.droiddeck.launcher.core.KernelFile
 import com.droiddeck.launcher.gpu.SocNames
+import com.droiddeck.launcher.power.PowerManager as DeckPowerManager
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import kotlin.math.abs
@@ -31,7 +32,7 @@ object GameThreadHints {
     private const val MIN_PACED_FPS = 59.0
     private const val MIN_MEASURED_FPS = 10.0
 
-    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550")
+    private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550", "SM8850")
 
     internal data class Timing(val targetNs: Long, val actualNs: Long)
 
@@ -50,7 +51,7 @@ object GameThreadHints {
             ?: return "game thread hints: no PerformanceHintManager"
         val pm = context.getSystemService(PowerManager::class.java)
         worker?.interrupt()
-        worker = Thread({ run(hm, pm) }, "game-thread-hints").apply { isDaemon = true; start() }
+        worker = Thread({ run(hm, pm, SocNames.normalizedModel(SocNames.model()) == "SM8850") }, "game-thread-hints").apply { isDaemon = true; start() }
         return "game thread hints: watching"
     }
 
@@ -60,13 +61,14 @@ object GameThreadHints {
         worker = null
     }
 
-    private fun run(hm: PerformanceHintManager, pm: PowerManager) {
+    private fun run(hm: PerformanceHintManager, pm: PowerManager, conservative: Boolean) {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
         var targetNs = 0L
         val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
+        var coolSince = 0L
         try {
             while (!Thread.currentThread().isInterrupted) {
                 frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
@@ -77,15 +79,27 @@ object GameThreadHints {
                 val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, refreshHz, limit)
                 val timing = timing(fps, refreshHz, limit)
                 pacedFor = if (paced) pacedFor + 1 else 0
-                val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
-                val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
+                val soc = DeckPowerManager.recentMeasuredSoc()
+                val now = android.os.SystemClock.elapsedRealtime()
+                val safe = !pm.isPowerSaveMode && pm.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE
+                if (!safe || (soc != null && soc >= 88.0) || (conservative && (soc == null || fps < MIN_MEASURED_FPS))) {
+                    coolSince = 0L
+                } else if (coolSince == 0L && (soc == null || soc <= 82.0)) {
+                    coolSince = now
+                }
+                val spare = !safe || (soc != null && soc >= 88.0) ||
+                    (conservative && (soc == null || fps < MIN_MEASURED_FPS || coolSince == 0L || now - coolSince < 20_000L))
+                val busy = if (!spare && scanDue(pacedFor, boosted)) scanner.sample() else {
+                    if (spare) scanner.reset()
+                    emptyMap()
+                }
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
                     paced -> pick(boosted, busy.filterKeys { it in boosted })
                     else -> pick(boosted, busy)
                 }
                 if (next != boosted) {
-                    session = update(hm, session, next, timing.targetNs)
+                    session = update(hm, session, next, timing.targetNs, targetNs)
                     targetNs = timing.targetNs
                     boosted = if (session == null) emptySet() else next
                     Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
@@ -117,15 +131,41 @@ object GameThreadHints {
         }
     }
 
-    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>, targetNs: Long): PerformanceHintManager.Session? {
-        session?.close()
-        if (tids.isEmpty()) return null
-        return try {
-            hm.createHintSession(tids.toIntArray(), targetNs)
-        } catch (t: RuntimeException) {
-            Log.w(TAG, "createHintSession", t)
-            null
+    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>,
+                       targetNs: Long, previousTargetNs: Long): PerformanceHintManager.Session? =
+        updateSession(session, tids,
+            reuse = { active, threads ->
+                if (Build.VERSION.SDK_INT >= 34) {
+                    try {
+                        active.setThreads(threads)
+                        if (targetNs != previousTargetNs) active.updateTargetWorkDuration(targetNs)
+                        true
+                    } catch (t: RuntimeException) {
+                        Log.w(TAG, "setThreads", t)
+                        false
+                    }
+                } else false
+            },
+            close = { it.close() },
+            create = { threads ->
+                try {
+                    hm.createHintSession(threads, targetNs)
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "createHintSession", t)
+                    null
+                }
+            })
+
+    internal fun <S : Any> updateSession(session: S?, tids: Set<Int>, reuse: (S, IntArray) -> Boolean,
+                                         close: (S) -> Unit, create: (IntArray) -> S?): S? {
+        if (tids.isEmpty()) {
+            session?.let(close)
+            return null
         }
+        val threads = tids.toIntArray()
+        if (session != null && reuse(session, threads)) return session
+        session?.let(close)
+        return create(threads)
     }
 
     internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
@@ -165,13 +205,28 @@ object GameThreadHints {
 
     private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 
-    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> =
-        busy.entries
+    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> {
+        val ranked = busy.entries
             .filter { (tid, share) -> share >= if (tid in boosted) LEAVE else ENTER }
             .sortedWith(compareByDescending<Map.Entry<Int, Double>> { it.key in boosted }.thenByDescending { it.value })
             .take(MAX_THREADS)
-            .map { it.key }
-            .toSet()
+            .toMutableList()
+        if (ranked.size == MAX_THREADS && ranked.all { it.key in boosted }) {
+            val weakest = ranked.minByOrNull { it.value }!!
+            val challenger = busy.entries.filter { it.key !in boosted && it.value >= ENTER }.maxByOrNull { it.value }
+            if (challenger != null && challenger.value - weakest.value >= 0.35) {
+                ranked.remove(weakest)
+                ranked.add(challenger)
+            }
+        }
+        return ranked.map { it.key }.toSet()
+    }
+
+    internal fun threadShare(delta: Long, hz: Double, seconds: Double, previous: Double?): Double? {
+        if (delta < 0 || !hz.isFinite() || hz <= 0 || !seconds.isFinite() || seconds <= 0) return null
+        val share = (delta / hz / seconds).coerceIn(0.0, 1.0)
+        return if (previous == null) share else (share + previous) / 2
+    }
 
     private fun readName(path: String) = try { File(path).readText().trim() } catch (_: Exception) { "?" }
 
@@ -194,6 +249,8 @@ object GameThreadHints {
             val openProcesses = HashMap<Int, KernelFile>()
             File("/proc").list()?.forEach { entry ->
                 val pid = entry.toIntOrNull() ?: return@forEach
+                // Android hint sessions may only target threads belonging to our UID.
+                if (pid == self || runCatching { Os.stat("/proc/$pid").st_uid }.getOrNull() != Process.myUid()) return@forEach
                 val file = processStats.remove(pid) ?: KernelFile("/proc/$pid/stat")
                 cpuTicks(file)?.let { process[pid] = it; openProcesses[pid] = file }
             }
@@ -218,7 +275,9 @@ object GameThreadHints {
                     val ticks = cpuTicks(file) ?: return@forEach
                     openThreads[tid] = file
                     thread[tid] = ticks
-                    lastThread[tid]?.let { before -> busy[tid] = ((ticks - before) / hz / seconds + (lastBusy[tid] ?: 0.0)) / 2 }
+                    lastThread[tid]?.let { before ->
+                        threadShare(ticks - before, hz, seconds, lastBusy[tid])?.let { busy[tid] = it }
+                    }
                 }
             }
             threadStats.values.forEach { it.close() }
@@ -229,6 +288,14 @@ object GameThreadHints {
         }
 
         private fun cpuTicks(file: KernelFile): Long? = parseCpuTicks(stat, file.read(stat)).also { if (it == null) file.close() }
+
+        fun reset() {
+            if (lastNs == 0L) return
+            close()
+            processStats.clear(); threadStats.clear()
+            lastProcess.clear(); lastThread.clear(); lastBusy.clear()
+            lastNs = 0L
+        }
 
         override fun close() {
             processStats.values.forEach { it.close() }

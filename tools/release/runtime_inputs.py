@@ -16,6 +16,7 @@ PACKED = {'assets/linuxfs/usr/local/lib/droiddeck-xbox/': 'xbox', 'assets/linuxf
           'assets/linuxfs/usr/local/lib/droiddeck-ubisoft/': 'ubisoft', 'assets/linuxfs/usr/local/lib/droiddeck-rockstar/': 'rockstar',
           'assets/linuxfs/usr/local/lib/droiddeck-dirt/': 'dirt', 'assets/linuxfs/usr/local/lib/droiddeck-epic/': 'epic',
           'assets/linuxfs/usr/local/lib/droiddeck-upscale/': 'upscale',
+          'assets/linuxfs/usr/local/lib/droiddeck-benchmark/': 'benchmark',
           'assets/directaudio/': 'directaudio', 'assets/hybris/': 'powervr'}
 # DrWeb flags proot itself as Tool.Linux.Proot; the app runs the pack's copy through Android's linker.
 PACKED_FILES = {'lib/arm64-v8a/libproot.so': ('proot', 'libproot.so')}
@@ -24,10 +25,10 @@ PROOT_LOADER = {'lib/arm64-v8a/libproot-loader.so': 'libproot-loader.so'}
 PACKED_LIBRARIES = ['lib/arm64-v8a/libopencv_java4.so', 'lib/arm64-v8a/libmediapipe_tasks_jni.so']
 TEGRA_LIBRARIES = ['libdroiddeck_tegra_vtest.so', 'libdroiddeck_tegra_virgl.so', 'libdroiddeck_tegra_epoxy.so']
 PACK_NAMES = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic',
-              'upscale', 'machlator']
+              'upscale', 'machlator', 'benchmark']
 MALI_SOURCE_PATHS = ['tools/venus/layer', 'tools/venus/build-layer.sh']
 SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app/src/main/assets/pulseaudio.tzst',
-                'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs',
+                'tools/linuxfs', 'tools/proot', 'tools/aaudio-sink', 'tools/directaudio', 'tools/packs', 'tools/benchmark',
                 'tools/gamescope/release.env', 'tools/droiddeck-esync/release.env',
                 'tools/mangoapp', 'tools/msitools', 'tools/pipewire', 'tools/comet', 'tools/xbox', 'tools/dirt-ws2', 'tools/upscale', 'tools/fossilize', 'tools/lsfg-npu', 'tools/ubisoft-launcher', 'tools/rockstar-launcher', 'tools/epic-launcher', 'tools/components', 'tools/ci', 'tools/build_local.sh',
                 *MALI_SOURCE_PATHS,
@@ -105,6 +106,7 @@ def outputs(root):
     if any(path.is_file() for path in tegra_paths):
         for library in TEGRA_LIBRARIES:
             result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
+    result['assets/packs/benchmark.tar.zst'] = 'app/build/packs/benchmark.tar.zst'
     result['assets/pulseaudio.tzst'] = 'app/build/prepared-assets/pulseaudio.tzst'
     result['assets/lsfg-npu/libthorflow_skel.so'] = 'app/build/prepared-assets/lsfg-npu/libthorflow_skel.so'
     result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
@@ -116,7 +118,8 @@ def outputs(root):
 
 
 def required():
-    paths = ['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst']
+    paths = ['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst',
+             'assets/packs/benchmark.tar.zst', 'assets/linuxfs/usr/local/lib/droiddeck-benchmark/fixed_work.exe']
     paths += [f'assets/graphics_driver/adrenotools-{name}.tzst'
               for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']]
     paths += ['assets/linuxfs/' + name for name in ['libfakeinput.so', 'libddsession.so',

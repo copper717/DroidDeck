@@ -33,7 +33,8 @@ object SessionPaths {
     fun beginOrCurrent(context: Context, label: String? = null): File {
         dir?.let { if (it.isDirectory) return it }
         val enhanced = EnhancedDiagnostics.isArmed(context)
-        val parent = if (SessionPrefs.logsEnabled(context) || enhanced) SessionFiles.logDirectory(context)
+        val parent = if (SessionPrefs.logsEnabled(context) || enhanced || BenchmarkSession.running(SessionState.mode, SessionState.program))
+            SessionFiles.logDirectory(context)
             else File(context.cacheDir, "session-logs")
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val last = parent.listFiles()?.mapNotNull { f ->
@@ -86,7 +87,8 @@ object SessionPaths {
     }
 
     fun label(mode: String, program: String?): String = when (mode) {
-        SessionService.MODE_RUN -> com.droiddeck.launcher.frontend.Library.nameForProgram(program)
+        SessionService.MODE_RUN -> if (program == BenchmarkSession.PROGRAM) BenchmarkSession.LABEL
+            else com.droiddeck.launcher.frontend.Library.nameForProgram(program)
             ?: program?.substringAfterLast('/')
             ?: mode
         SessionService.MODE_DESKTOP -> "desktop"

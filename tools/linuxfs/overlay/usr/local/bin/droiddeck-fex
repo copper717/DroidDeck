@@ -200,7 +200,7 @@ def update_own_fex():
     if not wanted:
         return
     if (read_text(OWN_FEX_TAG) or "").strip() == wanted and own_fex_loads():
-        return
+        return True
     failed = os.path.join(STATE, "update-failed")
     try:
         if (read_text(failed) or "").strip() == wanted and time.time() - os.path.getmtime(failed) < 3600:
@@ -222,9 +222,9 @@ def update_own_fex():
     say("DroidDeck's FEX build %s did not install; using the FEX already here" % wanted)
 
 
-def fex_install():
+def fex_install(own_verified=False):
     prefixes = []
-    if os.path.isfile(OWN_FEX_TAG) and own_fex_loads():
+    if os.path.isfile(OWN_FEX_TAG) and (own_verified or own_fex_loads()):
         prefixes.append((OWN_FEX, False))
     tool = app_dir(FEX_APPID)
     if tool:
@@ -591,8 +591,7 @@ def prepare(app=SNIPER_APPID):
         say("DROIDDECK_FEX_KERNEL_REJECTED: x86 Linux programs require kernel support for reading CPU ID registers: Linux %s does not expose them (no cpuid in %s)" % (os.uname().release, CPUINFO))
         return None
     with locked():
-        update_own_fex()
-        fex = fex_install()
+        fex = fex_install(True) if update_own_fex() else fex_install()
         platform = runtime_platform(app)
         status = describe(fex, platform)
         if not status["ready"]:
@@ -788,6 +787,8 @@ def bundled_libraries(folder):
         for name in wanted:
             if name in files and name not in found:
                 found[name] = os.path.join(directory, name)
+        if len(found) == len(wanted):
+            break
     return found
 
 
@@ -980,8 +981,8 @@ def dwarfs_extract(image):
 
 def want_fex():
     with locked():
-        update_own_fex()
-        status = describe(fex_install(), runtime_platform(), graphics_platform())
+        fex = fex_install(True) if update_own_fex() else fex_install()
+        status = describe(fex, runtime_platform(), graphics_platform())
         if not status["ready"]:
             request_install()
             write_if_changed(STATUS_FILE, json.dumps(status, indent=2) + "\n")

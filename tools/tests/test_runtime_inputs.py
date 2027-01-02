@@ -391,6 +391,29 @@ class RuntimeInputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'rockstar is missing or has a stale'):
             runtime.check_apk(apk, self.root)
 
+    def test_benchmark_pack_is_required_and_raw_executable_is_rejected(self):
+        name = 'assets/linuxfs/usr/local/lib/droiddeck-benchmark/fixed_work.exe'
+        self.assertFalse(self.in_apk(name))
+        runtime.check_apk(self.current_apk(self.root / 'current.apk'), self.root)
+        apk = self.current_apk(self.root / 'bundled.apk', {name: b'MZ benchmark'})
+        with self.assertRaisesRegex(ValueError, 'benchmark pack provides'):
+            runtime.check_apk(apk, self.root)
+
+    def test_benchmark_pack_must_match_the_prepared_binary(self):
+        self.pack('benchmark', {'fixed_work.exe': b'MZ stale'})
+        apk = self.current_apk(self.root / 'current.apk')
+        with self.assertRaisesRegex(ValueError, 'benchmark is missing or has a stale'):
+            runtime.check_apk(apk, self.root)
+
+    def test_benchmark_archive_must_match_the_apk(self):
+        apk = self.current_apk(self.root / 'current.apk')
+        altered = self.root / 'altered.apk'
+        with ZipFile(apk) as source, ZipFile(altered, 'w') as package:
+            for entry in source.namelist():
+                package.writestr(entry, b'wrong archive' if entry == 'assets/packs/benchmark.tar.zst' else source.read(entry))
+        with self.assertRaisesRegex(ValueError, 'stale runtime input: assets/packs/benchmark.tar.zst'):
+            runtime.check_apk(altered, self.root)
+
     def test_an_apk_carrying_any_windows_executable_is_rejected(self):
         for name in ('assets/linuxfs/usr/local/lib/new-helper/helper.exe', 'assets/anything/renamed.bin', 'res/raw/x.dll'):
             with self.subTest(name=name):

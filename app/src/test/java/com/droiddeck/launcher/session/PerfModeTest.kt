@@ -361,4 +361,12 @@ class PerfModeTest {
         assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
         assertEquals(null, hold.armRetry())
     }
+
+    @Test fun autoPrefersLowestCompatibleRefreshWithoutAffectingManualMode() {
+        val modes = arrayOf(mode(1, 30f), mode(2, 60f), mode(3, 90f), mode(4, 120f))
+        assertEquals(modes[1], PerfMode.selectMode(modes, modes[3], 30, 120f, preferEfficientPanel = true))
+        assertEquals(modes[3], PerfMode.selectMode(modes, modes[3], 30, 120f))
+        assertEquals(modes[3], PerfMode.selectMode(modes, modes[3], 40, 120f, preferEfficientPanel = true))
+        assertEquals(modes[1], PerfMode.selectMode(modes, modes[3], 60, 120f, preferEfficientPanel = true))
+    }
 }

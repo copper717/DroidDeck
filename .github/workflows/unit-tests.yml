@@ -5,7 +5,7 @@ run-name: ${{ github.event_name == 'pull_request' && format('unit tests for pr {
 # Build validation folds this workflow's result into the "Build APK" commit status, and Release APKs requires it.
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/re-engine-mod-manager-0.9.2 ]
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'
@@ -29,7 +29,7 @@ permissions:
 
 # A version bump is what gets released, so a later push must not cancel its run.
 concurrency:
-  group: "unit-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && 'main') || github.run_id }}"
+  group: "unit-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && github.ref_name) || github.run_id }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:

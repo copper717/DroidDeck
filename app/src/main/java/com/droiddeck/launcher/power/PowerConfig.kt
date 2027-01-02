@@ -29,6 +29,8 @@ data class PowerConfig(
     val fanTargetC: Int = 72,
     val fanShiftC: Int = 0,
     val fanCurve: FanCurve = FanCurve.DEFAULT,
+    val smartEnabled: Boolean = false,
+    val smartMaxFps: Int = 60,
 ) {
     fun encode(): String = JSONObject().apply {
         put("enabled", enabled); put("mode", mode.name); put("bias", bias.name); put("fps", targetFps)
@@ -41,6 +43,7 @@ data class PowerConfig(
         performanceMode?.let { put("perf", it) }
         batteryLimitC?.let { put("batt", it) }
         put("fan", fan.name); put("fanT", fanTargetC); put("fanS", fanShiftC); put("curve", fanCurve.encode())
+        put("smartEnabled", smartEnabled); put("smartMaxFps", smartMaxFps)
     }.toString()
 
     companion object {
@@ -63,6 +66,8 @@ data class PowerConfig(
                 fanTargetC = j.optInt("fanT", 72).coerceIn(50, 95),
                 fanShiftC = j.optInt("fanS", 0).coerceIn(-15, 15),
                 fanCurve = FanCurve.decode(j.optString("curve")),
+                smartEnabled = j.optBoolean("smartEnabled"),
+                smartMaxFps = SmartPacing.supportedTarget(j.optInt("smartMaxFps", 60)),
             )
         }.getOrNull()
 

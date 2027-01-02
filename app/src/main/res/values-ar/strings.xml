@@ -2301,6 +2301,7 @@
     <string name="companions_browse">استعراض</string>
     <string name="companions_pick">اختر ملف .ddcompanion من أي مجلد</string>
     <string name="rail_nexus">Nexus Mods</string>
+    <string name="rail_re_engine_mods">مدير المودات</string>
     <string name="nexus_search">ابحث عن تعديلات أو الصق رابط Nexus</string>
     <string name="nexus_finding_games">جارٍ البحث عن ألعابك في Nexus Mods…</string>
     <string name="nexus_no_games">لا توجد أي من ألعابك المثبتة في Nexus Mods.</string>
@@ -4565,6 +4566,9 @@
     <string name="display_integer_scaling">تحجيم صحيح بالأعداد الصحيحة</string>
     <string name="display_integer_scaling_hint">يستخدم أكبر معامل تكبير صحيح يناسب الشاشة. قد يقص الحواف. إذا كان المصدر أكبر من الناتج، فإن التحجيم الكسري يعرض الصورة كاملة. يتم ضبط الدقة بشكل منفصل.</string>
     <string name="display_scaling_integer">عدد صحيح</string>
+    <string name="display_game_scaling">تحجيم الألعاب</string>
+    <string name="display_game_scaling_hint">اختر طريقة ملاءمة الألعاب للشاشة. يُطبّق في الجلسة التالية.</string>
+    <string name="display_scaling_fill">ملء الشاشة (قص الأطراف)</string>
     <string name="display_scaling_fit">ملاءمة</string>
     <string name="drawer_antialiasing">تنعيم الحواف</string>
     <string name="theme_custom">مخصص</string>
@@ -5549,4 +5553,10 @@
     <string name="fx_view">الترتيب والعرض</string>
     <string name="perf_cursor_size">حجم مؤشر الفأرة</string>
     <string name="perf_cursor_size_hint">تغيير حجم مؤشر Gamescope في جلسات Steam. يستخدم وضع سطح المكتب إعداد حجم المؤشر في Plasma. يُطبّق على الجلسات الجديدة.</string>
+    <string name="smart_pacing_title">الأداء التلقائي الذكي</string>
+    <string name="smart_pacing_enabled">ضبط الإطارات دون روت</string>
+    <string name="smart_pacing_hint">لهذه اللعبة: يضبط هدف الإطارات وتردد الشاشة المتوافق. الأولوية للحد اليدوي؛ في Steam اضبط الحد وفق الهدف المقترح من داخل Steam. لا يغير تردد المعالج أو الرسوميات.</string>
+    <string name="smart_pacing_no_game">شغّل لعبة قبل تفعيل الميزة.</string>
+    <string name="smart_pacing_target">الحد الأعلى لهدف الإطارات</string>
+    <string name="smart_pacing_current">هدف الإطارات المقترح حالياً</string>
 </resources>
