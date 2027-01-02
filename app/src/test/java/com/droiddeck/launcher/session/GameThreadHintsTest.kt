@@ -168,6 +168,54 @@ class GameThreadHintsTest {
         assertEquals(setOf(1, 3), GameThreadHints.pick(setOf(1, 2), mapOf(1 to 0.8, 2 to 0.25, 3 to 0.95)))
         assertEquals(setOf(1, 2), GameThreadHints.pick(setOf(1, 2), mapOf(1 to 0.8, 2 to 0.65, 3 to 0.9)))
     }
+    @Test fun `SM8850 hints require a continuous cool recovery period`() {
+        val gate = GameThreadHints.HintThermalGate(conservative = true)
+        assertFalse(gate.allowsHints(0L, true, 80.0, 40.0))
+        assertFalse(gate.allowsHints(10_000L, true, 83.0, 40.0))
+        assertFalse(gate.allowsHints(20_000L, true, 82.0, 40.0))
+        assertFalse(gate.allowsHints(39_999L, true, 82.0, 40.0))
+        assertTrue(gate.allowsHints(40_000L, true, 82.0, 40.0))
+        assertTrue(gate.allowsHints(41_000L, true, 87.0, 40.0))
+        assertFalse(gate.allowsHints(42_000L, true, 88.0, 40.0))
+        assertFalse(gate.allowsHints(63_000L, true, 85.0, 40.0))
+    }
+
+    @Test fun `SM8850 hints reset when thermal data or frame measurements become unusable`() {
+        for ((safe, temp, fps) in listOf(
+            Triple(false, 80.0, 40.0),
+            Triple(true, null, 40.0),
+            Triple(true, Double.NaN, 40.0),
+            Triple(true, 80.0, 9.0),
+            Triple(true, 80.0, Double.NaN),
+        )) {
+            val gate = GameThreadHints.HintThermalGate(conservative = true)
+            assertFalse(gate.allowsHints(1L, true, 80.0, 40.0))
+            assertTrue(gate.allowsHints(20_001L, true, 80.0, 40.0))
+            assertFalse(gate.allowsHints(21_000L, safe, temp, fps))
+            assertFalse(gate.allowsHints(22_000L, true, 80.0, 40.0))
+            assertTrue(gate.allowsHints(42_000L, true, 80.0, 40.0))
+        }
+    }
+
+    @Test fun `warm SM8850 keeps only the strongest eligible hint`() {
+        val gate = GameThreadHints.HintThermalGate(conservative = true)
+        val busy = mapOf(1 to 0.7, 2 to 0.9, 3 to 0.8)
+        assertEquals(2, gate.threadBudget(82.0))
+        assertEquals(1, gate.threadBudget(85.0))
+        assertEquals(setOf(2), GameThreadHints.pick(setOf(1, 2), busy, gate.threadBudget(85.0)))
+        assertEquals(setOf(1, 2), GameThreadHints.pick(setOf(1, 2), busy, gate.threadBudget(82.0)))
+        assertEquals(setOf(3), GameThreadHints.pick(setOf(1), mapOf(1 to 0.2, 3 to 0.9), 1))
+        assertEquals(2, GameThreadHints.HintThermalGate(conservative = false).threadBudget(85.0))
+    }
+
+    @Test fun `other chips retain immediate hints with existing thermal limits`() {
+        val gate = GameThreadHints.HintThermalGate(conservative = false)
+        assertTrue(gate.allowsHints(0L, true, null, 0.0))
+        assertFalse(gate.allowsHints(1L, true, 88.0, 40.0))
+        assertFalse(gate.allowsHints(2L, false, 70.0, 40.0))
+        assertTrue(gate.allowsHints(3L, true, 87.0, 0.0))
+    }
+
     @Test fun `changing busy threads retains an eligible hint session`() {
         val calls = mutableListOf<String>()
         val result = GameThreadHints.updateSession("old", setOf(5, 9),

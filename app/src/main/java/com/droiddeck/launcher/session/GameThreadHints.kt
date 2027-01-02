@@ -22,6 +22,8 @@ object GameThreadHints {
     private const val ENTER = 0.6
     private const val LEAVE = 0.15
     private const val MAX_THREADS = 2
+    private const val COOL_SOC_C = 82.0
+    private const val HOT_SOC_C = 88.0
     private const val TOP_PROCESSES = 3
     private const val PACE_WINDOW_S = 3
     private const val PACE_LEAVE_S = 10
@@ -68,7 +70,7 @@ object GameThreadHints {
         var targetNs = 0L
         val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
-        var coolSince = 0L
+        val thermalGate = HintThermalGate(conservative)
         try {
             while (!Thread.currentThread().isInterrupted) {
                 frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
@@ -82,21 +84,16 @@ object GameThreadHints {
                 val soc = DeckPowerManager.recentMeasuredSoc()
                 val now = android.os.SystemClock.elapsedRealtime()
                 val safe = !pm.isPowerSaveMode && pm.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE
-                if (!safe || (soc != null && soc >= 88.0) || (conservative && (soc == null || fps < MIN_MEASURED_FPS))) {
-                    coolSince = 0L
-                } else if (coolSince == 0L && (soc == null || soc <= 82.0)) {
-                    coolSince = now
-                }
-                val spare = !safe || (soc != null && soc >= 88.0) ||
-                    (conservative && (soc == null || fps < MIN_MEASURED_FPS || coolSince == 0L || now - coolSince < 20_000L))
+                val spare = !thermalGate.allowsHints(now, safe, soc, fps)
                 val busy = if (!spare && scanDue(pacedFor, boosted)) scanner.sample() else {
                     if (spare) scanner.reset()
                     emptyMap()
                 }
+                val maxThreads = thermalGate.threadBudget(soc)
                 val next = when {
                     spare || pacedFor >= PACE_LEAVE_S -> emptySet()
-                    paced -> pick(boosted, busy.filterKeys { it in boosted })
-                    else -> pick(boosted, busy)
+                    paced -> pick(boosted, busy.filterKeys { it in boosted }, maxThreads)
+                    else -> pick(boosted, busy, maxThreads)
                 }
                 if (next != boosted) {
                     session = update(hm, session, next, timing.targetNs, targetNs)
@@ -156,6 +153,32 @@ object GameThreadHints {
                 }
             })
 
+    internal class HintThermalGate(private val conservative: Boolean) {
+        private var coolSince: Long? = null
+        private var ready = false
+
+        fun threadBudget(soc: Double?): Int =
+            if (conservative && soc != null && soc > COOL_SOC_C) 1 else MAX_THREADS
+
+        fun allowsHints(now: Long, safe: Boolean, soc: Double?, fps: Double): Boolean {
+            val temp = soc?.takeIf { it.isFinite() }
+            if (!safe || (temp != null && temp >= HOT_SOC_C) ||
+                (conservative && (temp == null || !fps.isFinite() || fps < MIN_MEASURED_FPS))) {
+                coolSince = null
+                ready = false
+                return false
+            }
+            if (!conservative || ready) return true
+            if (temp == null || temp > COOL_SOC_C) {
+                coolSince = null
+                return false
+            }
+            val since = coolSince ?: now.also { coolSince = it }
+            if (now - since >= 20_000L) ready = true
+            return ready
+        }
+    }
+
     internal fun <S : Any> updateSession(session: S?, tids: Set<Int>, reuse: (S, IntArray) -> Boolean,
                                          close: (S) -> Unit, create: (IntArray) -> S?): S? {
         if (tids.isEmpty()) {
@@ -205,13 +228,13 @@ object GameThreadHints {
 
     private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 
-    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>): Set<Int> {
+    internal fun pick(boosted: Set<Int>, busy: Map<Int, Double>, maxThreads: Int = MAX_THREADS): Set<Int> {
         val ranked = busy.entries
             .filter { (tid, share) -> share >= if (tid in boosted) LEAVE else ENTER }
             .sortedWith(compareByDescending<Map.Entry<Int, Double>> { it.key in boosted }.thenByDescending { it.value })
-            .take(MAX_THREADS)
+            .take(maxThreads)
             .toMutableList()
-        if (ranked.size == MAX_THREADS && ranked.all { it.key in boosted }) {
+        if (ranked.isNotEmpty() && ranked.size == maxThreads && ranked.all { it.key in boosted }) {
             val weakest = ranked.minByOrNull { it.value }!!
             val challenger = busy.entries.filter { it.key !in boosted && it.value >= ENTER }.maxByOrNull { it.value }
             if (challenger != null && challenger.value - weakest.value >= 0.35) {
