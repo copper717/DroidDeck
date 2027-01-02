@@ -186,8 +186,12 @@ class CiChecksTest(unittest.TestCase):
     def test_a_later_push_does_not_cancel_a_version_bump(self):
         for filename in ('build.yml', 'unit-tests.yml'):
             with self.subTest(workflow=filename):
-                group = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())['concurrency']['group']
-                self.assertIn("!startsWith(github.event.head_commit.message, 'chore: bump version') && 'main'", group)
+                workflow = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())
+                group = workflow['concurrency']['group']
+                self.assertIn("!startsWith(github.event.head_commit.message, 'chore: bump version') && github.ref_name", group)
+                self.assertIn("|| github.run_id", group)
+                self.assertIn('main', workflow[True]['push']['branches'])
+                self.assertIn('feature/re-engine-mod-manager-0.9.2', workflow[True]['push']['branches'])
 
     def test_only_the_release_starts_the_rebuild_of_all_prs(self):
         rebuild = yaml.safe_load((ROOT / '.github/workflows/pr-rebuild-on-version.yml').read_text())
