@@ -283,3 +283,121 @@ int main() {
     }
 }
 """)
+
+    @unittest.skipUnless(os.environ.get("FEX_PATCHED_SOURCE"), "requires the complete patched FEX source")
+    def test_guest_hash_copy_batches_preserve_bytes_and_faults(self):
+        method = function(postimage("0073-*.patch"), "bool HashGuestMemory(")
+        self.run_cpp(r"""
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+static unsigned copies;
+static uintptr_t start, limit;
+namespace FEXCore::Utils::FaultSafeRead {
+bool Copy(void* to,const void* from,size_t size) {
+    ++copies;
+    auto address=reinterpret_cast<uintptr_t>(from);
+    if(address<start || address>limit || size>limit-address) return false;
+    std::memcpy(to,from,size);
+    return true;
+}
+}
+template<typename UpdateFn>
+""" + method + r"""
+int main() {
+    std::vector<uint8_t> data(8192);
+    for(size_t i=0;i<data.size();i++) data[i]=uint8_t(i*37);
+    start=reinterpret_cast<uintptr_t>(data.data());
+    limit=start+data.size();
+    for(size_t length: {0,1,255,256,257,1023,1024,1025,4096,8192}) {
+        copies=0;
+        std::vector<uint8_t> out;
+        auto update=[&](const uint8_t* p,size_t n){out.insert(out.end(),p,p+n);};
+        assert(HashGuestMemory(update,start,length));
+        assert(out==std::vector<uint8_t>(data.begin(),data.begin()+length));
+        assert(copies==(length+1023)/1024);
+    }
+    limit=start+1500;
+    unsigned updated=0;
+    assert(!HashGuestMemory([&](const uint8_t*,size_t n){updated+=n;},start,2048));
+    assert(updated==1024);
+}
+""")
+
+    @unittest.skipUnless(os.environ.get("FEX_PATCHED_SOURCE"), "requires the complete patched FEX source")
+    def test_index_batch_capacity_precedes_file_locks(self):
+        method = function(postimage("0074-*.patch"), "bool IndexedDB::StoreCacheBlobs(")
+        self.assertLess(method.index("IndexData.reserve("), method.index("CacheFOZ.Lock("))
+        self.assertLess(method.index("CacheData.reserve("), method.index("CacheFOZ.Lock("))
+        self.assertIn("TotalIndexSize += Store.IndexBlob.size();", method)
+        self.assertIn("BlobOverhead + sizeof(MesaFOZ::mesa_index_db_file_entry)", method)
+        self.assertIn("CacheFOZ.Append(CacheData) && IndexFOZ.Append(IndexData)", method)
+        self.run_cpp(r"""
+#include <cassert>
+#include <cstdint>
+#include <vector>
+#include <span>
+#include <initializer_list>
+#include <sys/types.h>
+using std::size_t;
+namespace MesaFOZ {
+struct foz_payload_key {uint8_t bytes[40];};
+struct foz_payload_header {uint32_t words[4];};
+struct __attribute__((packed)) mesa_index_db_file_entry {
+    uint64_t hash; uint32_t size; uint64_t last_access_time; uint64_t cache_db_file_offset;
+};
+}
+namespace fextl {using std::vector;}
+static bool locked=false;
+static unsigned appends=0;
+static void AddBlob(std::vector<uint8_t>& data,const MesaFOZ::foz_payload_key&,
+                    std::initializer_list<std::span<const uint8_t>> chunks) {
+    assert(locked);
+    auto cap=data.capacity();
+    data.resize(data.size()+sizeof(MesaFOZ::foz_payload_key)+sizeof(MesaFOZ::foz_payload_header));
+    for(auto bytes:chunks) data.insert(data.end(),bytes.begin(),bytes.end());
+    assert(data.capacity()==cap);
+}
+struct File {
+    bool Lock(int) {locked=true;return true;}
+    void Unlock(){locked=false;}
+    long Size(){return 16;}
+    bool Append(const std::vector<uint8_t>& data){assert(locked && !data.empty());++appends;return true;}
+};
+struct IndexedDB {
+    bool ReadOnly=false,MaxSizeReached=false,CacheFileMapping=true;
+    uint64_t CacheFileSize=16,MaxFileSize=1<<20;
+    File CacheFOZ,IndexFOZ;
+    static constexpr int STORE_LOCK_TIMEOUT_MS=1;
+    struct CacheStore {
+        MesaFOZ::foz_payload_key UniqueKey{};
+        uint64_t LookupKey=0;
+        std::vector<uint8_t> Blob,IndexBlob;
+        uint64_t Offset=0;
+    };
+    bool StoreCacheBlobs(std::span<CacheStore> Stores);
+};
+""" + method + r"""
+int main() {
+    IndexedDB db;
+    std::vector<IndexedDB::CacheStore> stores(200);
+    for(size_t i=0;i<stores.size();i++) {
+        stores[i].Blob.resize(13+i);
+        stores[i].IndexBlob.resize(8+i%31);
+    }
+    assert(db.StoreCacheBlobs(stores));
+    assert(appends==2 && !locked);
+    uint64_t offset=16;
+    for(const auto& store:stores) {
+        offset+=sizeof(MesaFOZ::foz_payload_key)+sizeof(MesaFOZ::foz_payload_header);
+        assert(store.Offset==offset);
+        offset+=store.Blob.size();
+    }
+    assert(db.CacheFileSize==offset);
+    db.MaxFileSize=offset;
+    assert(!db.StoreCacheBlobs(stores));
+    assert(appends==2);
+}
+""")

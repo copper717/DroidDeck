@@ -1,0 +1,35 @@
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -308,14 +308,22 @@
+     }
+ 
+     uint64_t TotalSize = 0;
++    uint64_t TotalIndexSize = 0;
+     for (const auto& Store : Stores) {
+       TotalSize += Store.Blob.size();
++      TotalIndexSize += Store.IndexBlob.size();
+     }
+     if (MaxSizeReached || CacheFileSize + TotalSize >= MaxFileSize) {
+       MaxSizeReached = true;
+       return false;
+     }
+ 
++    fextl::vector<uint8_t> CacheData;
++    fextl::vector<uint8_t> IndexData;
++    const size_t BlobOverhead = sizeof(MesaFOZ::foz_payload_key) + sizeof(MesaFOZ::foz_payload_header);
++    CacheData.reserve(TotalSize + Stores.size() * BlobOverhead);
++    IndexData.reserve(TotalIndexSize + Stores.size() * (BlobOverhead + sizeof(MesaFOZ::mesa_index_db_file_entry)));
++
+     if (!CacheFOZ.Lock(STORE_LOCK_TIMEOUT_MS) || !IndexFOZ.Lock(STORE_LOCK_TIMEOUT_MS)) {
+       CacheFOZ.Unlock();
+       IndexFOZ.Unlock();
+@@ -324,9 +332,6 @@
+ 
+     // Two writes for all of them: every file operation is several round trips under Wine.
+     const ssize_t CacheFOZSize = CacheFOZ.Size();
+-    fextl::vector<uint8_t> CacheData;
+-    fextl::vector<uint8_t> IndexData;
+-    CacheData.reserve(TotalSize + Stores.size() * (sizeof(MesaFOZ::foz_payload_key) + sizeof(MesaFOZ::foz_payload_header)));
+     for (auto& Store : Stores) {
+       AddBlob(CacheData, Store.UniqueKey, {Store.Blob});
+       Store.Offset = CacheFOZSize + CacheData.size() - Store.Blob.size();
